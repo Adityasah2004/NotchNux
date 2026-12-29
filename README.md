@@ -6,7 +6,7 @@
 
 A small pill sits at the top of your screen and shows the date, time and battery. Point at it and it opens into a dashboard with your tasks, a focus timer, notes, music, calendar, weather, notifications, system controls and a file shelf.
 
-![The closed pill while a song plays](assets/pill-collapsed.png)
+![The closed pill while a song plays](assets/screenshots/pill-collapsed.png)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-7aa2ff.svg)](LICENSE)
 ![GNOME Shell 50 and 51](https://img.shields.io/badge/GNOME%20Shell-50%20%7C%2051-4a90d9.svg)
@@ -22,7 +22,7 @@ The closed pill shows the date, time and battery, and a dot while an app uses th
 
 A new notification turns the pill into a banner with its action buttons. An incoming phone call turns it into a card with Decline and Answer.
 
-![Home tab](assets/home.png)
+![Home tab](assets/screenshots/home.png)
 
 ## Features
 
@@ -54,63 +54,63 @@ The names, events and devices in these pictures are sample data.
 
 ### Pill, notification and call
 
-![Focus countdown in the closed pill](assets/pill-focus.png)
-![Notification banner with Reply and Mark as read](assets/peek-screenshot.png)
-![Incoming call card](assets/call.png)
+![Focus countdown in the closed pill](assets/screenshots/pill-focus.png)
+![Notification banner with Reply and Mark as read](assets/screenshots/notification.png)
+![Incoming call card](assets/screenshots/call.png)
 
 ### Music and lyrics
 
-![Music tab](assets/music.png)
-![Lyrics beside the player](assets/lyrics.png)
+![Music tab](assets/screenshots/music.png)
+![Lyrics beside the player](assets/screenshots/lyrics.png)
 
 ### Tasks
 
-![Tasks tab](assets/tasks.png)
+![Tasks tab](assets/screenshots/tasks.png)
 
 ### Focus
 
-![Focus tab](assets/focus.png)
+![Focus tab](assets/screenshots/focus.png)
 
 ### Notes
 
-![Notes tab](assets/notes.png)
+![Notes tab](assets/screenshots/notes.png)
 
 ### Calendar
 
-![Calendar tab](assets/calendar.png)
+![Calendar tab](assets/screenshots/calendar.png)
 
 ### Weather
 
-![Weather tab](assets/weather.png)
+![Weather tab](assets/screenshots/weather.png)
 
 ### Tray
 
-![Tray tab](assets/tray.png)
+![Tray tab](assets/screenshots/tray.png)
 
 ### Alerts
 
-![Alerts tab](assets/alerts.png)
+![Alerts tab](assets/screenshots/alerts.png)
 
 ### Shelf
 
-![Shelf tab](assets/shelf.png)
+![Shelf tab](assets/screenshots/shelf.png)
 
 ### Apps and devices
 
-![Apps tab](assets/apps.png)
-![Devices tab](assets/devices.png)
+![Apps tab](assets/screenshots/apps.png)
+![Devices tab](assets/screenshots/devices.png)
 
 ### Studio
 
-![Studio tab](assets/studio.png)
+![Studio tab](assets/screenshots/studio.png)
 
 ### Grid
 
-![Grid with every tab and switch](assets/grid.png)
+![Grid with every tab and switch](assets/screenshots/grid.png)
 
 ### Preferences
 
-![Preferences window](assets/preferences.png)
+![Preferences window](assets/screenshots/preferences.png)
 
 ## Installation
 
