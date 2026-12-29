@@ -12,21 +12,21 @@
 
 /* ---------- The hanging glass panel ---------- */
 .notchnux-island {
-    /* Solid, flush with the top edge; no rim and no drop shadow (a shadow on
-     * a box that springs every frame smeared). Must match ISLAND_RGB in
-     * helpers/island.js, which paints the concave shoulders. */
-    background-color: rgb(0, 0, 0);
+    /* The fill is drawn by _paintSkin() in notchnux.js, which takes its
+     * corner radius from here. No rim and no drop shadow (a shadow on a box
+     * that springs every frame smeared). */
+    background-color: transparent;
     border-radius: 0px 0px 18px 18px;
     border: none;
-    padding: 0px 16px;
+    padding: 0px;
     box-shadow: none;
     color: #f4f4f6;
     font-size: 13px;
 }
 
 .notchnux-island-expanded {
-    border-radius: 0px 0px 26px 26px;
-    padding: 14px 18px 18px 18px;
+    border-radius: 0px 0px 32px 32px;
+    padding: 0px;
 }
 
 .notchnux-island-peek {
@@ -98,16 +98,11 @@
 /* ---------- Collapsed pill ---------- */
 .notchnux-pill-content {
     background-color: transparent;
-    spacing: 9px;
-    padding: 0 4px;
+    spacing: 8px;
+    height: 32px;
+    padding: 0 14px;
 }
 
-/* When the island is expanded the pill stays pinned as a top strip above the
- * dashboard. Give it a little breathing room below so it reads as its own row
- * rather than crowding the tab bar. */
-.notchnux-island-expanded .notchnux-pill-content {
-    margin-bottom: 14px;
-}
 
 /* Same idea in the transient notification peek: pill stays on top, banner
  * below it, with a touch of separation. */
@@ -161,7 +156,6 @@
 }
 
 .notchnux-pill-title-clip {
-    width: 96px;
     height: 16px;
 }
 
@@ -185,6 +179,7 @@
 /* ---------- Dashboard shell ---------- */
 .notchnux-dashboard-content {
     background-color: transparent;
+    padding: 10px 22px 20px 22px;
 }
 
 /* ---------- Tab rail ----------
@@ -192,7 +187,7 @@
  * active tab while its label slides open (both driven from notchnux.js). */
 .notchnux-dashboard-header-wrap {
     spacing: 8px;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
 }
 
 .notchnux-tab-rail {
@@ -206,9 +201,8 @@
 }
 
 .notchnux-tab-indicator {
-    border-radius: 10px;
-    /* accent colours applied inline (see _applyAccentStyles) */
-    background-color: rgba(122, 162, 255, 0.16);
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
 }
 
 .notchnux-tab-btn {
@@ -248,11 +242,11 @@
 }
 
 .notchnux-more-btn {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    background-color: rgba(255, 255, 255, 0.063);
-    border: 1px solid transparent;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background-color: transparent;
+    border: none;
     color: rgba(255, 255, 255, 0.7);
     transition: color 180ms ease-out, background-color 180ms ease-out;
 }
@@ -340,8 +334,8 @@
 }
 
 .nook-transport {
-    spacing: 12px;
-    margin-top: 14px;
+    spacing: 6px;
+    margin-top: 6px;
 }
 
 .nook-transport-btn {
@@ -365,18 +359,17 @@
 .nook-transport-primary {
     width: 42px;
     height: 42px;
-    color: #0d0d10;
-    background-color: #7aa2ff;
-    transition: background-color 160ms cubic-bezier(.16, 1, .3, 1), box-shadow 160ms cubic-bezier(.16, 1, .3, 1);
+    color: #ffffff;
+    background-color: transparent;
 }
 
 .nook-transport-primary:hover {
-    background-color: #9cb8ff;
-    }
+    background-color: rgba(255, 255, 255, 0.10);
+}
 
 .nook-transport-primary:active {
-    background-color: #6d93f7;
-    }
+    background-color: rgba(255, 255, 255, 0.18);
+}
 
 /* Volume knob column */
 .nook-knob-col {
@@ -404,9 +397,8 @@
 
 /* Media timeline scrubber (full width, below controls + knob) */
 .nook-timeline {
-    spacing: 5px;
-    margin-top: 2px;
-    padding: 0 4px;
+    spacing: 10px;
+    margin-top: 8px;
 }
 
 .nook-timeline-track {
@@ -885,123 +877,7 @@
 
 /* Scrollable calendar agenda */
 .nook-calendar-panel {
-    spacing: 9px;
-}
-
-.nook-calendar-summary {
-    spacing: 12px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    background-color: rgba(255, 255, 255, 0.063);
-    border: 1px solid transparent;
-}
-
-.nook-calendar-summary-icon {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    color: #eaf0ff;
-    background-color: rgba(122, 162, 255, 0.18);
-    border: 1px solid rgba(122, 162, 255, 0.28);
-}
-
-.nook-calendar-summary-day {
-    font-size: 17px;
-    font-weight: bold;
-    color: #f4f4f6;
-}
-
-.nook-calendar-summary-date {
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.55);
-    margin-top: 2px;
-}
-
-.nook-date-strip {
-    padding: 0px 2px 4px 2px;
-    height: 58px;
-}
-
-.nook-date-strip-row {
-    spacing: 7px;
-}
-
-.nook-date-pill {
-    width: 48px;
-    height: 54px;
-    padding: 5px 0px 4px 0px;
-    border-radius: 9px;
-    color: rgba(255, 255, 255, 0.52);
-    background-color: transparent;
-    border: 1px solid transparent;
-    transition: color 150ms ease-out, background-color 150ms ease-out;
-}
-
-.nook-date-pill:hover {
-    color: rgba(255, 255, 255, 0.85);
-    background-color: rgba(255, 255, 255, 0.04);
-}
-
-.nook-date-pill-active {
-    width: 58px;
-    color: #eaf0ff;
-    background-color: transparent;
-    border: 1px solid transparent;
-}
-
-.nook-date-pill-near {
-    width: 42px;
-}
-
-.nook-date-pill-far {
-    width: 34px;
-    color: rgba(255, 255, 255, 0.32);
-}
-
-.nook-date-pill-today {
-    width: 58px;
-    color: #92d6ff;
-}
-
-.nook-date-weekday {
-    font-size: 9px;
-    font-weight: bold;
-    color: rgba(255, 255, 255, 0.45);
-}
-
-.nook-date-number {
-    font-size: 17px;
-    font-weight: bold;
-    color: #f4f4f6;
-    margin-top: 1px;
-}
-
-.nook-date-pill-active .nook-date-number {
-    font-size: 24px;
-}
-
-.nook-date-pill-today .nook-date-number {
-    font-size: 23px;
-    color: #92d6ff;
-}
-
-.nook-date-pill-near .nook-date-number {
-    font-size: 15px;
-}
-
-.nook-date-pill-far .nook-date-number {
-    font-size: 13px;
-}
-
-.nook-date-pill-far .nook-date-weekday {
-    font-size: 8px;
-}
-
-.nook-date-today {
-    font-size: 7px;
-    font-weight: bold;
-    color: #92d6ff;
-    margin-top: 0px;
+    spacing: 24px;
 }
 
 .nook-calendar {
@@ -1301,26 +1177,9 @@
     opacity: 0;
 }
 
-.nook-shelf-list {
-    spacing: 8px;
-}
 
-.nook-shelf-row {
-    spacing: 11px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    background-color: rgba(255, 255, 255, 0.063);
-    border: 1px solid transparent;
-}
 
-.nook-shelf-row:hover {
-    background-color: rgba(255, 255, 255, 0.08);
-    border: 1px solid transparent;
-}
 
-.nook-shelf-row-icon {
-    color: rgba(255, 255, 255, 0.8);
-}
 
 .nook-shelf-row-name {
     font-size: 12.5px;
@@ -1415,6 +1274,117 @@
 
 .nook-shelf-paste StIcon {
     margin-right: 5px;
+}
+
+/* Shelf header: Files | Clipboard toggle, with a count on each side. */
+.nn-seg-count {
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.7);
+    background-color: rgba(255, 255, 255, 0.1);
+}
+.nn-shelf-tools {
+    spacing: 6px;
+}
+.nn-shelf-chip {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+.nn-shelf-body {
+    spacing: 10px;
+}
+
+/* Files, as a bookshelf: covers stand face-out on a ledge per tier. */
+.nn-shelf-tiers {
+    spacing: 10px;
+    padding: 4px;
+    border-radius: 14px;
+    border: 2px solid transparent;
+    transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+/* A file drag is over the notch / right over the shelf (border = accent). */
+.nn-shelf-tiers.nook-shelf-drop-armed {
+    border: 2px dashed rgba(255, 255, 255, 0.5);
+    background-color: rgba(255, 255, 255, 0.04);
+}
+.nn-shelf-tiers.nook-shelf-drop-over {
+    border: 2px solid rgba(255, 255, 255, 0.5);
+    background-color: rgba(255, 255, 255, 0.09);
+}
+.nn-shelf-row {
+    spacing: 6px;
+    padding: 0 6px;
+}
+.nn-shelf-tile {
+    width: 92px;
+    padding: 6px 2px 4px 2px;
+    border-radius: 12px;
+    transition: background-color 140ms ease-out;
+}
+.nn-shelf-tile:hover {
+    background-color: rgba(255, 255, 255, 0.05);
+}
+.nn-shelf-cover {
+    width: 60px;
+    height: 60px;
+    border-radius: 10px;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 2px solid transparent;
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35);
+}
+.nn-shelf-tile-selected .nn-shelf-cover {
+    border: 2px solid rgba(255, 255, 255, 0.85);
+}
+.nn-shelf-tile-selected .nn-shelf-tile-name {
+    color: #ffffff;
+}
+.nn-shelf-check {
+    width: 16px;
+    height: 16px;
+    margin: 3px;
+    border-radius: 999px;
+    color: #0d0d10;
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.nn-shelf-thumb {
+    border-radius: 8px;
+}
+.nn-shelf-tile-name {
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.7);
+    margin-top: 6px;
+    max-width: 86px;
+}
+.nn-shelf-add-cover {
+    background-color: transparent;
+    border: 2px dashed rgba(255, 255, 255, 0.2);
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.5);
+}
+.nn-shelf-add:hover .nn-shelf-add-cover {
+    border: 2px dashed rgba(255, 255, 255, 0.4);
+    color: #ffffff;
+}
+.nn-shelf-ledge {
+    height: 6px;
+    border-radius: 3px;
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.2);
+    background-gradient-end: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.45);
+}
+.nn-shelf-detail {
+    spacing: 10px;
+    min-height: 34px;
+    padding: 6px 8px 6px 12px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.05);
+}
+.nn-shelf-hint {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.45);
 }
 
 /* Quick-share footer: status + device hint below the file list / drop zone. */
@@ -1729,26 +1699,11 @@
 .nook-home {
     spacing: 14px;
 }
-.nook-home-head {
-    spacing: 12px;
-    padding: 0 2px;
-}
-.nook-home-greeting {
-    font-size: 19px;
-    font-weight: bold;
-    color: #f6f6f8;
-}
-.nook-home-date {
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.5);
-    margin-top: 1px;
-}
 .nook-home-weather {
-    padding: 6px 12px;
+    padding: 3px 9px;
     border-radius: 999px;
     color: rgba(255, 255, 255, 0.9);
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid transparent;
+    background-color: rgba(255, 255, 255, 0.08);
     transition: background-color 160ms ease-out;
 }
 .nook-home-weather:hover {
@@ -1758,7 +1713,7 @@
     spacing: 7px;
 }
 .nook-home-weather-temp {
-    font-size: 14px;
+    font-size: 12px;
     font-weight: bold;
 }
 .nook-home-grid {
@@ -2046,15 +2001,16 @@
 
 /* ---- Alert bar (grows out of the pill) ---- */
 .nn-island-alert {
-    border-radius: 0px 0px 20px 20px;
+    border-radius: 0px 0px 23px 23px;
 }
 .nn-alert {
     spacing: 10px;
-    padding: 0 4px;
+    padding: 0 16px 0 12px;
+    height: 50px;
 }
 .nn-alert-iconbin {
-    width: 26px;
-    height: 26px;
+    width: 32px;
+    height: 32px;
     border-radius: 999px;
 }
 .nn-alert-title {
@@ -2099,6 +2055,96 @@
     font-feature-settings: "tnum";
     color: #ff9f0a;
 }
+/* GSConnect phone call: timer in the pill while talking. */
+.nn-pill-call-icon,
+.nn-pill-call-time {
+    color: #30d158;
+}
+.nn-pill-call-time {
+    font-size: 12.5px;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+}
+
+/* Call card: the notification peek in call mode. The island is just the
+ * call — a round avatar, a small caption over the caller's name, round
+ * buttons on the right (red Decline / green Answer while ringing; Hide and
+ * red Hang up in a call). */
+.notchnux-island-peek.nn-call-island {
+    border-radius: 0px 0px 32px 32px;
+    padding: 12px 12px 12px 14px;
+}
+.nn-call-peek {
+    spacing: 10px;
+}
+.nn-call-peek .nook-notif-peek-row {
+    spacing: 13px;
+    padding: 0;
+}
+.nn-call-face {
+    width: 46px;
+    height: 46px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+.nn-call-initials {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+}
+.nn-call-face-icon {
+    color: #ffffff;
+}
+.nn-call-peek .nook-notif-peek-text {
+    spacing: 2px;
+}
+.nn-call-peek .nook-notif-peek-body {
+    font-size: 11.5px;
+    font-weight: 500;
+    font-feature-settings: "tnum";
+    color: rgba(48, 209, 88, 0.95);
+}
+.nn-call-peek.nn-call-muted .nook-notif-peek-body {
+    color: rgba(235, 235, 245, 0.55);
+}
+.nn-call-peek .nook-notif-peek-title {
+    font-size: 15.5px;
+    font-weight: 600;
+    color: #ffffff;
+}
+.nn-call-buttons {
+    spacing: 10px;
+    padding-left: 14px;
+}
+.nn-call-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 999px;
+    color: #ffffff;
+    transition: background-color 120ms ease-out;
+}
+.nn-call-answer {
+    background-color: #30d158;
+}
+.nn-call-answer:hover {
+    background-color: #3ee066;
+}
+.nn-call-decline {
+    background-color: #ff453a;
+}
+.nn-call-decline:hover {
+    background-color: #ff5e55;
+}
+.nn-call-hide {
+    width: 34px;
+    height: 34px;
+    color: rgba(255, 255, 255, 0.85);
+    background-color: rgba(255, 255, 255, 0.12);
+}
+.nn-call-hide:hover {
+    background-color: rgba(255, 255, 255, 0.20);
+}
+
 .nn-pill-stats {
     spacing: 10px;
 }
@@ -2121,9 +2167,6 @@
 }
 
 /* ---- Header grid button ---- */
-.nn-grid-btn {
-    margin-right: 6px;
-}
 
 /* ---- Launcher grid ---- */
 .nn-launcher {
@@ -2136,7 +2179,7 @@
     spacing: 6px;
 }
 .nn-tile {
-    width: 98px;
+    width: 90px;
     padding: 8px 2px 6px 2px;
     border-radius: 16px;
     background-color: transparent;
@@ -2179,46 +2222,91 @@
     color: #000000;
 }
 
-/* ---- Clipboard ---- */
-.nn-clip {
-    spacing: 12px;
-}
+/* ---- Clipboard (the Shelf's second view) ---- */
 .nn-clip-search {
-    margin: 0 4px;
+    width: 150px;
 }
 .nn-search-icon {
     color: rgba(255, 255, 255, 0.45);
     padding-right: 6px;
 }
-.nn-clip-list {
-    spacing: 4px;
+.nn-clip-grid {
+    spacing: 8px;
 }
-.nn-clip-row {
-    spacing: 6px;
-    padding: 2px 6px 2px 2px;
+.nn-clip-grid-row {
+    spacing: 8px;
+}
+.nn-clip-card {
+    padding: 4px 4px 4px 4px;
     border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.04);
     transition: background-color 120ms ease-out;
 }
-.nn-clip-row:hover {
-    background-color: rgba(255, 255, 255, 0.06);
+.nn-clip-card:hover {
+    background-color: rgba(255, 255, 255, 0.085);
+}
+.nn-clip-card-pinned {
+    background-color: rgba(255, 255, 255, 0.075);
 }
 .nn-clip-main {
-    padding: 6px 8px;
-    border-radius: 10px;
+    padding: 6px 8px 2px 8px;
+    border-radius: 9px;
     background-color: transparent;
 }
-.nn-clip-main StBoxLayout {
-    spacing: 2px;
-}
 .nn-clip-text {
+    font-size: 12px;
+    line-height: 1.3;
+    height: 46px;
+    color: rgba(255, 255, 255, 0.9);
+}
+.nn-clip-code {
+    font-family: monospace;
+    font-size: 11px;
+    color: rgba(220, 235, 255, 0.88);
+}
+.nn-clip-card-foot {
+    spacing: 5px;
+    padding: 0 2px 0 8px;
+}
+.nn-clip-kind {
+    color: rgba(255, 255, 255, 0.38);
+}
+.nn-clip-act {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.45);
+    transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.nn-clip-act:hover {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.1);
+}
+.nn-clip-foot {
+    font-size: 10.5px;
+}
+.nn-clip-off {
+    spacing: 12px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background-color: rgba(255, 255, 255, 0.05);
+}
+.nn-clip-off-title {
     font-size: 12.5px;
-    color: rgba(255, 255, 255, 0.92);
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.88);
+    margin-bottom: 2px;
+}
+.nn-clip-on {
+    padding: 6px 13px;
 }
 
 /* ---- Lyrics (inside the Music tab) ---- */
 /* Fixed height: following the song never resizes the notch. */
 .nn-lyrics {
     height: 134px;
+    width: 300px;
 }
 .nn-lyrics-badge {
     padding: 2px 7px;
@@ -2235,16 +2323,14 @@
 .nn-lyric {
     font-size: 13px;
     color: rgba(255, 255, 255, 0.34);
-    text-align: center;
 }
 .nn-lyric-d2 {
     font-size: 12px;
     color: rgba(255, 255, 255, 0.16);
 }
 .nn-lyric-now {
-    font-size: 19px;
+    font-size: 17px;
     font-weight: 800;
-    letter-spacing: -0.2px;
     color: #ffffff;
     padding: 3px 0;
 }
@@ -2494,4 +2580,252 @@
 }
 .nn-cc-mirror-label {
     margin-bottom: 0;
+}
+
+/* ---- AI tab: plan usage for Claude and Codex ---- */
+.nn-usage {
+    spacing: 12px;
+}
+.nn-usage-row {
+    spacing: 12px;
+}
+.nn-usage-card {
+    spacing: 12px;
+    padding: 14px 16px 14px 16px;
+    border-radius: 18px;
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.nn-usage-card-head {
+    spacing: 8px;
+}
+.nn-usage-name {
+    font-size: 15px;
+    font-weight: bold;
+    color: #ffffff;
+}
+.nn-usage-plan {
+    font-size: 10.5px;
+    font-weight: bold;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.75);
+    background-color: rgba(255, 255, 255, 0.10);
+}
+.nn-usage-limit {
+    spacing: 6px;
+}
+.nn-usage-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.80);
+}
+.nn-usage-pct {
+    font-size: 13px;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+    color: #ffffff;
+}
+.nn-usage-bar {
+    height: 7px;
+    min-height: 7px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.10);
+}
+.nn-usage-fill {
+    height: 7px;
+    min-height: 7px;
+    border-radius: 999px;
+}
+.nn-usage-reset {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.45);
+}
+.nn-usage-note {
+    spacing: 6px;
+    color: #ffb340;
+}
+.nn-usage-note-text {
+    font-size: 11px;
+    color: #ffb340;
+}
+.nn-usage-empty {
+    spacing: 6px;
+    padding: 26px 0;
+}
+.nn-usage-empty-title {
+    font-size: 13px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+/* ---- Header status, music row, month grid ---- */
+.nn-head-battery {
+    spacing: 4px;
+    font-size: 12px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.75);
+}
+.nn-head-date {
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.75);
+}
+.nn-head-time {
+    font-size: 13px;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+    color: #ffffff;
+}
+.nn-head-on {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+.nn-pill-cover {
+    border-radius: 6px;
+    color: rgba(255, 255, 255, 0.7);
+    background-color: rgba(255, 255, 255, 0.10);
+}
+.nn-pill-cover-art {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+}
+.nook-cover .nook-cover-art {
+    width: 128px;
+    height: 128px;
+    border-radius: 16px;
+}
+.nn-music {
+    spacing: 20px;
+}
+.nn-on {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.16);
+}
+.nn-music-volume {
+    spacing: 6px;
+}
+.nn-music-volume-btn {
+    padding: 6px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.75);
+}
+.nn-music-slider {
+    width: 84px;
+    height: 18px;
+    -barlevel-height: 4px;
+    -barlevel-background-color: rgba(255, 255, 255, 0.18);
+    -barlevel-active-background-color: rgba(255, 255, 255, 0.85);
+    -slider-handle-radius: 5px;
+    color: #ffffff;
+}
+.nn-month {
+    spacing: 1px;
+}
+.nn-month-head {
+    margin-bottom: 4px;
+}
+.nn-month-name {
+    font-size: 13px;
+    font-weight: bold;
+    color: #ffffff;
+    padding: 2px 6px;
+}
+.nn-month-arrow {
+    padding: 5px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.7);
+}
+.nn-month-arrow:hover,
+.nn-day:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+.nn-month-row {
+    spacing: 4px;
+}
+.nn-month-weekday {
+    width: 28px;
+    font-size: 10.5px;
+    font-weight: bold;
+    text-align: center;
+    color: rgba(255, 255, 255, 0.45);
+}
+.nn-day {
+    width: 28px;
+    height: 25px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.9);
+}
+.nn-day-other {
+    color: rgba(255, 255, 255, 0.28);
+}
+.nn-day-picked {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+.nn-day-today {
+    color: #0d0d10;
+}
+.nn-day-dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 2px;
+    margin-bottom: 2px;
+    background-color: #ffffff;
+}
+.nn-alert-sub {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+/* ---- Apps and Devices ---- */
+.nn-list-tab {
+    spacing: 10px;
+}
+.nn-apps,
+.nn-devices {
+    spacing: 8px;
+}
+.nn-app-row {
+    spacing: 12px;
+    padding: 2px 0;
+}
+.nn-device {
+    spacing: 12px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background-color: rgba(255, 255, 255, 0.063);
+}
+.nn-device-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background-color: rgba(255, 255, 255, 0.09);
+}
+.nn-row-title {
+    font-size: 13px;
+    font-weight: bold;
+    color: #f4f4f6;
+}
+.nn-row-sub {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.55);
+}
+.nn-row-value {
+    min-width: 58px;
+    font-size: 12px;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+    text-align: right;
+    color: rgba(255, 255, 255, 0.85);
+}
+.nn-meter {
+    width: 130px;
+    height: 5px;
+    border-radius: 3px;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+.nn-meter-fill {
+    border-radius: 3px;
 }

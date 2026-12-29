@@ -7,6 +7,11 @@ const DBUS_SERVICE = 'org.freedesktop.DBus';
 const DBUS_PATH = '/org/freedesktop/DBus';
 const DBUS_INTERFACE = 'org.freedesktop.DBus';
 
+// How often a player's state is read again, on top of its change signals:
+// while the dashboard is open, and while it is closed.
+const POLL_OPEN_S = 3;
+const POLL_CLOSED_S = 10;
+
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
 const MPRIS_PLAYER_INTERFACE = 'org.mpris.MediaPlayer2.Player';
@@ -26,7 +31,7 @@ export class MprisHelper {
         this._destroyed = false;
 
         this._initDBus();
-        this._startPolling();
+        this._pollSeconds = POLL_CLOSED_S;
     }
 
     destroy() {
@@ -60,15 +65,27 @@ export class MprisHelper {
     // stale — the extension would show "No Media" while music is playing.
     // Poll on a low-frequency timer, re-select the active player, and only
     // fire callbacks when something actually changed to avoid needless redraws.
-    _startPolling() {
-        this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 3, () => {
+    // With no player on the bus there is no timer: NameOwnerChanged reports
+    // the next one.
+    setWatched(open) {
+        this._pollSeconds = open ? POLL_OPEN_S : POLL_CLOSED_S;
+        this._syncPolling();
+    }
+
+    _syncPolling() {
+        let want = this.players.size > 0 && !this._destroyed ? this._pollSeconds : 0;
+        if (want === this._pollRunning)
+            return;
+        this._pollRunning = want;
+        if (this._pollId) {
+            GLib.Source.remove(this._pollId);
+            this._pollId = 0;
+        }
+        if (!want)
+            return;
+        this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, want, () => {
             if (this._destroyed)
                 return GLib.SOURCE_REMOVE;
-            // NameOwnerChanged already tracks players coming and going; the
-            // full ListNames resync is only a safety net, so run it every 30 s.
-            this._pollTicks = (this._pollTicks ?? 0) + 1;
-            if (this._pollTicks % 10 === 0)
-                this._syncPlayers();
             if (this.players.size > 0) {
                 this._refreshAllLiveProps(() => {
                     // Re-select after the async D-Bus reads complete. Reading
@@ -187,6 +204,7 @@ export class MprisHelper {
             );
 
             this.players.set(busName, proxy);
+            this._syncPolling();
 
             // A freshly-created proxy may not have its properties cached yet,
             // so the very first read shows "Unknown Title". Nudge a refresh on
@@ -223,6 +241,7 @@ export class MprisHelper {
                 proxy.disconnect(proxy._propertiesChangedId);
             }
             this.players.delete(busName);
+            this._syncPolling();
         }
 
         if (this.activePlayerBus === busName) {

@@ -18,7 +18,7 @@ import GObject from 'gi://GObject';
 
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import { ConfigStore, TAB_DEFS, FEATURE_DEFS, WALLPAPER_DEFAULTS, ENHANCE_AUTO, ENHANCE_RANGE, normalizeHex, BLUR_PRESETS, BLUR_RADIUS_RANGE, BLUR_DEFAULTS, MAX_PINNED } from './src/helpers/config.js';
+import { ConfigStore, TAB_DEFS, FEATURE_DEFS, WALLPAPER_DEFAULTS, ENHANCE_AUTO, ENHANCE_RANGE, normalizeHex, BLUR_PRESETS, BLUR_RADIUS_RANGE, BLUR_DEFAULTS, MAX_PINNED, MOTION_RANGE, HOVER_RANGE } from './src/helpers/config.js';
 import { logError } from './src/helpers/log.js';
 
 // Same preset swatches offered by the old in-notch Appearance section.
@@ -51,6 +51,7 @@ export default class NotchNuxPreferences extends ExtensionPreferences {
         this._addBlurGroup(page, config);
         this._addWallpaperGroup(page, config, window);
         this._addTabsGroup(page, config);
+        this._addMotionGroup(page, config);
         this._addFeaturesGroup(page, config);
         this._addTrayMirrorGroup(page, config);
         this._addQuickShareGroup(page);
@@ -662,6 +663,20 @@ export default class NotchNuxPreferences extends ExtensionPreferences {
             return true;
         });
         row.add_controller(dropTarget);
+    }
+
+    // ---- Motion: how fast the notch opens ----
+    _addMotionGroup(page, config) {
+        const group = new Adw.PreferencesGroup({ title: 'Motion' });
+        page.add(group);
+        const add = (title, subtitle, range, value, save) => {
+            const row = new Adw.SpinRow({ title, subtitle,
+                adjustment: new Gtk.Adjustment({ lower: range.min, upper: range.max, step_increment: 10, page_increment: 50, value }) });
+            row.connect('notify::value', () => save(row.get_value()));
+            group.add(row);
+        };
+        add('Opening time', 'Milliseconds the notch takes to open.', MOTION_RANGE, config.motionMs, v => config.setMotionMs(v));
+        add('Hover delay', 'Milliseconds the pointer rests on the pill before it opens.', HOVER_RANGE, config.hoverDelay, v => config.setHoverDelay(v));
     }
 
     // ---- Features: per-feature switches ----

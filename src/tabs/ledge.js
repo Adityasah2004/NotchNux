@@ -41,9 +41,9 @@ export const SYS = {
     blue: '#0a84ff',
 };
 
-const ALERT_MIN_WIDTH = 360;
+const ALERT_MIN_WIDTH = 280;
 const ALERT_MAX_WIDTH = 520;
-const ALERT_EXTRA_HEIGHT = 6;
+const ALERT_EXTRA_HEIGHT = 18;
 // Tucked away: a strip along the top edge that still catches the pointer.
 const TUCK_WIDTH = 200;
 const TUCK_HEIGHT = 5;
@@ -55,9 +55,8 @@ const REVEAL_DWELL_MS = 350;
 const IDLE_TUCK_MS = 4000;
 const STATS_INTERVAL_S = 2;
 const EVENT_HEADS_UP_MIN = 5;
-const LAUNCHER_COLS = 5;
+const LAUNCHER_COLS = 6;
 const LONG_PRESS_MS = 480;
-const CLIP_ROWS = 7;
 const LYRIC_CONTEXT = 2;   // lines shown above and below the current one
 
 // Extra launcher tiles that toggle something instead of opening a tab.
@@ -239,13 +238,17 @@ export const LedgeFeatures = {
         this._alertIcon = new St.Icon({ icon_size: 15 });
         this._alertIconBin.set_child(this._alertIcon);
         this._alertTitle = lbl('', 'nn-alert-title');
+        this._alertSub = lbl('', 'nn-alert-sub');
+        let text = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, y_align: Clutter.ActorAlign.CENTER });
+        text.add_child(this._alertTitle);
+        text.add_child(this._alertSub);
         let spacer = new St.Widget({ x_expand: true });
         this._alertTrack = new St.Widget({ style_class: 'nn-alert-track', y_align: Clutter.ActorAlign.CENTER });
         this._alertFill = new St.Widget({ style_class: 'nn-alert-fill' });
         this._alertTrack.add_child(this._alertFill);
         this._alertValue = lbl('', 'nn-alert-value');
         this._alertValue.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-        for (let a of [this._alertIconBin, this._alertTitle, spacer, this._alertTrack, this._alertValue])
+        for (let a of [this._alertIconBin, text, spacer, this._alertTrack, this._alertValue])
             bar.add_child(a);
         bar.connect('button-release-event', (a, e) => {
             if (e.get_button() !== 1)
@@ -273,9 +276,14 @@ export const LedgeFeatures = {
         let r = this._alerts.enqueue(alert);
         if (r === 'replace') {
             this._paintAlert(alert);
+            // The key was pressed again at the end of the range.
+            if (alert.kind === 'level' && alert.level === this._lastLevel && (alert.level === 0 || alert.level >= 1))
+                this._bump();
+            this._lastLevel = alert.level;
             this._armAlertTimer();
-            this._springToRest({ duration: 380, damping: 0.86 });
+            this._springToRest({ duration: 380 });
         } else if (r === 'show') {
+            this._lastLevel = alert.level;
             this._presentAlert();
         }
     },
@@ -299,6 +307,8 @@ export const LedgeFeatures = {
         this._alertIcon.set_style(`color: ${color};`);
         this._alertIconBin.set_style(`background-color: ${color}29;`);
         this._alertTitle.set_text(a.title ?? '');
+        this._alertSub.set_text(a.sub ?? '');
+        this._alertSub.visible = !!a.sub;
         let hasLevel = typeof a.level === 'number';
         this._alertTrack.visible = hasLevel;
         if (hasLevel) {
@@ -329,7 +339,7 @@ export const LedgeFeatures = {
         if (!wasShowing)
             swapContent(this._pill, this._alertBar);
         this._surface.add_style_class_name('nn-island-alert');
-        this._springToRest({ duration: 480, damping: 0.74 });
+        this._springToRest({ duration: 480 });
         this._armAlertTimer();
     },
 
@@ -371,7 +381,7 @@ export const LedgeFeatures = {
         if (next) {
             this._paintAlert(next);
             swapContent(null, this._alertBar);
-            this._springToRest({ duration: 420, damping: 0.8 });
+            this._springToRest({ duration: 420 });
             this._armAlertTimer();
             return;
         }
@@ -379,7 +389,7 @@ export const LedgeFeatures = {
         this._surface.remove_style_class_name('nn-island-alert');
         swapContent(this._alertBar, this._pill);
         this._refreshLive();
-        this._springToRest({ duration: 420, damping: 0.92 });
+        this._springToRest({ duration: 420 });
         this._updateTuck();
     },
 
@@ -412,7 +422,7 @@ export const LedgeFeatures = {
     _alertWidth() {
         let nat = 0;
         if (this._alertBar.get_stage())
-            nat = this._alertBar.get_preferred_width(-1)[1] + 36;
+            nat = this._alertBar.get_preferred_width(-1)[1] + 4;
         return Math.round(Math.min(ALERT_MAX_WIDTH, Math.max(ALERT_MIN_WIDTH, this._pillWidth(), nat)));
     },
 
@@ -533,11 +543,11 @@ export const LedgeFeatures = {
         let ev = powerAlertFor(prev, snap);
         if (ev?.type === 'charging') {
             this._pushAlert({ kind: 'power', icon: 'battery-full-charging-symbolic', color: SYS.green,
-                title: 'Charging', value: `${snap.level}%`, valueColor: SYS.green });
+                title: 'Charging', sub: 'Charger connected', value: `${snap.level}%`, valueColor: SYS.green });
         } else if (ev?.type === 'low') {
             this._pushAlert({ kind: 'power', ms: 4000,
                 icon: snap.level <= 10 ? 'battery-level-10-symbolic' : 'battery-level-20-symbolic',
-                color: SYS.red, title: 'Low Battery', value: `${snap.level}%`, valueColor: SYS.red });
+                color: SYS.red, title: 'Low battery', sub: 'Plug in the charger', value: `${snap.level}%`, valueColor: SYS.red });
         }
     },
 
@@ -546,7 +556,7 @@ export const LedgeFeatures = {
             return;
         this._pushAlert({ kind: 'headphones',
             icon: info.bluetooth ? 'bluetooth-active-symbolic' : 'audio-headphones-symbolic',
-            color: SYS.blue, title: info.name || 'Headphones', value: 'Connected' });
+            color: SYS.blue, title: info.name || 'Headphones', sub: 'Connected' });
     },
 
     // Every minute (from the clock): anything starting in ~5 minutes?
@@ -566,7 +576,7 @@ export const LedgeFeatures = {
             this._headsUpSeen.add(key);
             let m = Math.max(1, Math.round(mins));
             this._pushAlert({ kind: 'calendar', icon: 'x-office-calendar-symbolic', color: SYS.red,
-                title: ev.title || 'Event', value: `in ${m} min`,
+                title: ev.title || 'Event', sub: ev.location || 'Calendar', value: `in ${m} min`,
                 onClick: () => this._openTab('calendar') });
         }
         if (this._headsUpSeen.size > 200)
@@ -583,6 +593,8 @@ export const LedgeFeatures = {
         if (this._hoverRevealed || this._pointerInside || this._pillMenu?.isOpen)
             return false;
         if (this._prod?.focusActive || this._prod?.stopwatch.running)
+            return false;
+        if (this._phoneCall)
             return false;
         if (this._musicPlaying)
             return false;
@@ -650,11 +662,11 @@ export const LedgeFeatures = {
                 if (g)
                     this.set_position(g.x, g.y), this.set_size(g.width, g.height);
             } else {
-                this._springToRest({ duration: 460, damping: 0.95 });
+                this._springToRest({ duration: 460 });
             }
         } else {
             this._fadeIsland(255, instant ? 0 : 160);
-            this._springToRest({ duration: 440, damping: 0.72 });
+            this._springToRest({ duration: 440 });
             if (this._pillMusicBox?.visible)
                 this._startPillMarquee();
         }
@@ -665,7 +677,7 @@ export const LedgeFeatures = {
     _fadeIsland(opacity, ms) {
         let targets = [this._surface, ...(this._shoulders ?? [])];
         if (this._glass)
-            targets.push(this._glass.actor);
+            targets.push(this._glass.actor, this._skin);
         for (let a of targets) {
             a.remove_transition('opacity');
             if (ms > 0 && St.Settings.get().enable_animations)
@@ -794,7 +806,7 @@ export const LedgeFeatures = {
             this._startStatsTimer();
         else
             this._stopStatsTimer();
-        let show = on && !this._pillFocusBox?.visible && !this._pillSwBox?.visible && !this._pillMusicBox?.visible;
+        let show = on && !this._pillFocusBox?.visible && !this._pillSwBox?.visible && !this._pillCallBox?.visible && !this._pillMusicBox?.visible;
         if (show !== this._pillStatsBox.visible) {
             this._pillStatsBox.visible = show;
             if (!this.isExpanded && !this._alertShowing)
@@ -909,7 +921,7 @@ export const LedgeFeatures = {
         if (event.get_scroll_direction() !== Clutter.ScrollDirection.SMOOTH)
             return Clutter.EVENT_PROPAGATE;
         // Open: only the pill row counts (the content below scrolls itself).
-        if (this.isExpanded && !this._isDescendantOf(global.stage.get_event_actor(event), this._compactStack))
+        if (this.isExpanded && !this._isDescendantOf(global.stage.get_event_actor(event), this._headerWrap))
             return Clutter.EVENT_PROPAGATE;
         let [dx, dy] = event.get_scroll_delta();
         let now = GLib.get_monotonic_time();
@@ -1194,10 +1206,12 @@ export const LedgeFeatures = {
 
     // ================================================================ clipboard
 
+    // History is recorded only while the Shelf is shown and the user has
+    // turned "Clipboard history" on; pinned clips are kept either way.
     _syncClipboardWatch() {
         if (!this._clipboard)
             return;
-        if (this._tabOrder.includes('clipboard'))
+        if (this._tabOrder.includes('shelf') && this._config.isFeatureEnabled('clipboardHistory'))
             this._clipboard.start();
         else if (this._clipboard.running)
             this._clipboard.stop();
@@ -1206,82 +1220,147 @@ export const LedgeFeatures = {
     _onClipboardChanged() {
         if (this._destroyed)
             return;
-        if (this._invalidateTab('clipboard') && this._activeTab === 'clipboard')
-            this._clipUi?.fill();
+        // Cards are only rebuilt while they are on screen; the Shelf
+        // re-renders whenever it is shown again.
+        if (this._clipUi && this.isExpanded && this._activeTab === 'shelf') {
+            this._clipUi.fill();
+            return;
+        }
+        let n = this._clipboard.items.length;
+        if (this._shelfClipCount) {
+            this._shelfClipCount.set_text(n ? String(n) : '');
+            this._shelfClipCount.visible = n > 0;
+        }
     },
 
-    _renderClipboardTab() {
-        let panel = new St.BoxLayout({ style_class: 'notchnux-panel nn-clip', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
-        let head = new St.BoxLayout({ style_class: 'nook-section-head', x_expand: true });
-        head.add_child(lbl('Clipboard', 'nook-section-title'));
+    // The Shelf's Clipboard view: search + Clear in the header's tool slot,
+    // then the clips as two columns of cards, pinned ones first.
+    _buildShelfClipView(body, tools) {
+        let enabled = this._config.isFeatureEnabled('clipboardHistory');
         let search = new St.Entry({ style_class: 'nook-input nook-input-compact nn-clip-search', hint_text: 'Search',
-            can_focus: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+            can_focus: true, y_align: Clutter.ActorAlign.CENTER });
         search.set_primary_icon(new St.Icon({ icon_name: 'system-search-symbolic', icon_size: 13, style_class: 'nn-search-icon' }));
         this._makeTypable(search);
-        head.add_child(search);
-        let clear = new St.Button({ style_class: 'nook-chip', label: 'Clear', can_focus: true, y_align: Clutter.ActorAlign.CENTER });
-        clear.connect('clicked', () => this._clipboard.clear());
-        addPressFeedback(clear);
-        head.add_child(clear);
-        panel.add_child(head);
+        tools.add_child(search);
+        if (enabled) {
+            let clear = new St.Button({ style_class: 'nook-chip nn-shelf-chip', label: 'Clear', can_focus: true, y_align: Clutter.ActorAlign.CENTER });
+            clear.connect('clicked', () => this._clipboard.clear());
+            addPressFeedback(clear);
+            tools.add_child(clear);
+        } else {
+            body.add_child(this._buildClipOffNotice());
+        }
 
-        let list = new St.BoxLayout({ style_class: 'nn-clip-list', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
-        panel.add_child(list);
-        let foot = lbl('', 'nook-card-meta');
-        panel.add_child(foot);
+        let grid = new St.BoxLayout({ style_class: 'nn-clip-grid', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
+        let scroll = new St.ScrollView({ style_class: 'nook-shelf-scroll', x_expand: true, y_expand: true });
+        scroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
+        scroll.set_child(grid);
+        body.add_child(scroll);
+        let foot = lbl('', 'nook-card-meta nn-clip-foot');
+        body.add_child(foot);
 
         let fill = () => {
-            list.destroy_all_children();
+            grid.destroy_all_children();
             let q = search.get_text().trim().toLowerCase();
             let items = this._clipboard.items;
             let shown = items
                 .filter(i => !q || i.text.toLowerCase().includes(q))
-                .sort((a, b) => (b.pinned - a.pinned) || (b.at - a.at))
-                .slice(0, CLIP_ROWS);
-            if (shown.length === 0) {
+                .sort((a, b) => (b.pinned - a.pinned) || (b.at - a.at));
+            if (shown.length === 0 && (enabled || q)) {
                 let empty = new St.BoxLayout({ style_class: 'nook-empty', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
                 empty.add_child(new St.Icon({ icon_name: 'edit-paste-symbolic', icon_size: 22, style_class: 'nook-dim', x_align: Clutter.ActorAlign.CENTER }));
                 empty.add_child(new St.Label({ text: q ? 'No matches' : 'Nothing copied yet', style_class: 'nook-empty-title', x_align: Clutter.ActorAlign.CENTER }));
                 empty.add_child(new St.Label({ text: q ? 'Try another word.' : 'Copy some text and it shows up here. Passwords are skipped.',
                     style_class: 'nook-empty-sub', x_align: Clutter.ActorAlign.CENTER }));
-                list.add_child(empty);
+                grid.add_child(empty);
             }
-            for (let item of shown)
-                list.add_child(this._buildClipRow(item));
+            for (let i = 0; i < shown.length; i += 2) {
+                let row = new St.BoxLayout({ style_class: 'nn-clip-grid-row', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
+                row.layout_manager.homogeneous = true;
+                row.add_child(this._buildClipCard(shown[i]));
+                row.add_child(shown[i + 1] ? this._buildClipCard(shown[i + 1]) : new St.Widget({ x_expand: true }));
+                grid.add_child(row);
+            }
             let pinned = items.filter(i => i.pinned).length;
-            foot.set_text(`${items.length - pinned} recent · ${pinned} pinned · only pinned clips are saved`);
-            if (this.isExpanded && this._activeTab === 'clipboard')
+            foot.set_text(enabled
+                ? `${items.length - pinned} recent · ${pinned} pinned · only pinned clips are saved`
+                : `${pinned} pinned`);
+            foot.visible = enabled || pinned > 0;
+            scroll.visible = shown.length > 0 || enabled || !!q;
+            if (this._shelfClipCount) {
+                this._shelfClipCount.set_text(items.length ? String(items.length) : '');
+                this._shelfClipCount.visible = items.length > 0;
+            }
+            if (this.isExpanded && this._activeTab === 'shelf')
                 this._resizeToContent();
         };
         search.clutter_text.connect('text-changed', () => fill());
-        this._mount(panel);
         this._clipUi = { fill };
         fill();
     },
 
-    _buildClipRow(item) {
-        let row = new St.BoxLayout({ style_class: 'nn-clip-row', x_expand: true, reactive: true, track_hover: true });
+    // Shown in place of the history while it is off: what it does and a
+    // switch to turn it on (the same setting as Preferences → Features).
+    _buildClipOffNotice() {
+        let box = new St.BoxLayout({ style_class: 'nn-clip-off', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
+        box.add_child(new St.Icon({ icon_name: 'edit-paste-symbolic', icon_size: 20, style_class: 'nook-dim',
+            y_align: Clutter.ActorAlign.CENTER }));
+        let col = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+        col.add_child(lbl('Clipboard history is off', 'nn-clip-off-title'));
+        let sub = new St.Label({ text: 'Keep the last 20 texts you copy, on this computer only. Passwords are skipped.',
+            style_class: 'nook-empty-sub' });
+        sub.clutter_text.line_wrap = true;
+        col.add_child(sub);
+        box.add_child(col);
+        let on = new St.Button({ style_class: 'nook-chip nn-clip-on', label: 'Turn on', can_focus: true,
+            y_align: Clutter.ActorAlign.CENTER });
+        on.set_style(`color: #0d0d10; background-color: ${accentHex()};`);
+        on.connect('clicked', () => this._setFeature('clipboardHistory', true));
+        addPressFeedback(on);
+        box.add_child(on);
+        return box;
+    },
+
+    // One clip: up to three lines of the text (monospace when it looks like
+    // code), then where it came from and how long ago, with pin and remove.
+    // Click the text to copy it again.
+    _buildClipCard(item) {
+        let card = new St.BoxLayout({ style_class: 'nn-clip-card', orientation: Clutter.Orientation.VERTICAL, x_expand: true,
+            reactive: true, track_hover: true });
+        if (item.pinned) {
+            card.add_style_class_name('nn-clip-card-pinned');
+            card.set_style(`border-color: rgba(${accentRgbStr()}, 0.55);`);
+        }
+        let flat = item.text.trim();
+        let isLink = /^https?:\/\/\S+$/.test(flat);
+        let isCode = !isLink && /[{};]\s*$|^\s{2,}\S|=>|^\$ /m.test(item.text);
         let main = new St.Button({ style_class: 'nn-clip-main', x_expand: true, can_focus: true });
-        let col = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true });
-        let text = lbl(item.text.replace(/\s+/g, ' ').trim().slice(0, 300), 'nn-clip-text');
-        let meta = lbl([item.app, ago(item.at)].filter(Boolean).join(' · '), 'nook-card-meta');
-        col.add_child(text);
-        col.add_child(meta);
-        main.set_child(col);
+        let text = new St.Label({ text: (isCode ? flat : flat.replace(/\s+/g, ' ')).slice(0, 220),
+            style_class: isCode ? 'nn-clip-text nn-clip-code' : 'nn-clip-text', x_expand: true });
+        text.clutter_text.line_wrap = true;
+        text.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        main.set_child(text);
+        card.add_child(main);
+
+        let foot = new St.BoxLayout({ style_class: 'nn-clip-card-foot', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
+        foot.add_child(new St.Icon({ icon_name: isLink ? 'insert-link-symbolic' : isCode ? 'utilities-terminal-symbolic' : 'text-x-generic-symbolic',
+            icon_size: 11, style_class: 'nn-clip-kind', y_align: Clutter.ActorAlign.CENTER }));
+        let meta = lbl([item.app, ago(item.at)].filter(Boolean).join(' · '), 'nook-card-meta', { x_expand: true });
+        foot.add_child(meta);
+        let pin = iconBtn('view-pin-symbolic', 'nn-clip-act', () => this._clipboard.togglePin(item.id), item.pinned ? 'Unpin' : 'Pin');
+        if (item.pinned)
+            pin.set_style(`color: ${accentHex()};`);
+        foot.add_child(pin);
+        foot.add_child(iconBtn('window-close-symbolic', 'nn-clip-act', () => this._clipboard.remove(item.id), 'Remove'));
+        card.add_child(foot);
+
         main.connect('clicked', () => {
             if (!this._clipboard.copy(item.id))
                 return;
             meta.set_text('Copied');
             meta.set_style(`color: ${SYS.green};`);
         });
-        row.add_child(main);
-        let pin = iconBtn(item.pinned ? 'view-pin-symbolic' : 'view-pin-symbolic', 'nook-mini-btn nn-clip-pin',
-            () => this._clipboard.togglePin(item.id), item.pinned ? 'Unpin' : 'Pin');
-        if (item.pinned)
-            pin.set_style(`color: ${accentHex()}; background-color: rgba(${accentRgbStr()}, 0.16);`);
-        row.add_child(pin);
-        row.add_child(iconBtn('window-close-symbolic', 'nook-mini-btn', () => this._clipboard.remove(item.id), 'Remove'));
-        return row;
+        return card;
     },
 
     // ================================================================ lyrics
@@ -1299,7 +1378,7 @@ export const LedgeFeatures = {
         for (let i = 0; i < LYRIC_CONTEXT * 2 + 1; i++) {
             let d = Math.abs(i - LYRIC_CONTEXT);
             let l = new St.Label({ style_class: d === 0 ? 'nn-lyric nn-lyric-now' : `nn-lyric nn-lyric-d${d}`,
-                x_align: Clutter.ActorAlign.CENTER, x_expand: true });
+                x_align: Clutter.ActorAlign.START, x_expand: true });
             l.clutter_text.ellipsize = Pango.EllipsizeMode.END;
             body.add_child(l);
             lines.push(l);
@@ -1501,20 +1580,30 @@ export const LedgeFeatures = {
         }
         if (this._lyricsTickId)
             return;
-        let n = 0;
-        this._lyricsTickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
-            if (this._destroyed || this._lyricsUi !== ui) {
+        // Wake when the next line is due, and at least every 2 s to read the
+        // player's position again.
+        let at = () => ui.posAt ? (ui.posUs + GLib.get_monotonic_time() - ui.posAt) / 1000 + 150 : 0;
+        let arm = () => {
+            let lines = ui.state.result?.synced;
+            if (!lines) {
                 this._lyricsTickId = 0;
+                return;
+            }
+            let next = lines[lineAt(lines, at()) + 1];
+            let wait = ui.posAt && next ? Math.min(2000, Math.max(40, next.t - at() + 10)) : 500;
+            this._lyricsTickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.round(wait), () => {
+                this._lyricsTickId = 0;
+                if (this._destroyed || this._lyricsUi !== ui || !ui.state.result?.synced)
+                    return GLib.SOURCE_REMOVE;
+                if (ui.posAt)
+                    ui.paintLine(lineAt(ui.state.result.synced, at()));
+                if (GLib.get_monotonic_time() - (ui.posAt ?? 0) > 1900000)
+                    sample();
+                arm();
                 return GLib.SOURCE_REMOVE;
-            }
-            if (++n % 8 === 0) {
-                sample();
-            } else if (ui.posAt) {
-                let est = ui.posUs + (GLib.get_monotonic_time() - ui.posAt);
-                ui.paintLine(lineAt(ui.state.result.synced, est / 1000 + 150));
-            }
-            return GLib.SOURCE_CONTINUE;
-        });
+            });
+        };
+        arm();
     },
 
     _stopLyricsTick() {

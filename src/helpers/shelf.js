@@ -52,7 +52,7 @@ export class ShelfHelper {
         try {
             let directory = Gio.File.new_for_path(this.shelfDir);
             let enumerator = directory.enumerate_children(
-                'standard::name,standard::size,standard::type,standard::symbolic-icon',
+                'standard::name,standard::size,standard::type,standard::symbolic-icon,standard::icon,standard::content-type',
                 Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
                 null
             );
@@ -67,7 +67,10 @@ export class ShelfHelper {
                     path: file.get_path(),
                     uri: file.get_uri(),
                     sizeStr: this._formatSize(info.get_size()),
+                    size: info.get_size(),
                     gicon: info.get_symbolic_icon() ?? null,
+                    icon: info.get_icon() ?? null,
+                    contentType: info.get_content_type() ?? '',
                 });
             }
             enumerator.close(null);
@@ -182,6 +185,11 @@ export class ShelfHelper {
         return false;
     }
 
+    // Returns how many were removed.
+    deleteFiles(paths) {
+        return paths.filter(p => this.deleteFile(p)).length;
+    }
+
     clearShelf() {
         try {
             let directory = Gio.File.new_for_path(this.shelfDir);
@@ -263,12 +271,18 @@ export class ShelfHelper {
     // to keep serving the selection, so it is left running (it exits when the
     // selection is replaced) — we don't wait on it.
     copyFileToClipboard(filePath) {
+        return this.copyFilesToClipboard([filePath]);
+    }
+
+    // Put several shelf files on the clipboard at once, as one uri-list, so a
+    // paste in Files / a chat app drops them all.
+    copyFilesToClipboard(paths) {
+        if (!paths.length)
+            return false;
         try {
-            let file = Gio.File.new_for_path(filePath);
-            if (!file.query_exists(null))
-                return false;
+            let list = paths.map(p => `${Gio.File.new_for_path(p).get_uri()}\r\n`).join('');
             Gio.Subprocess.new(
-                ['wl-copy', '--type', 'text/uri-list', `${file.get_uri()}\r\n`],
+                ['wl-copy', '--type', 'text/uri-list', list],
                 Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
             return true;
         } catch (e) {
@@ -466,6 +480,16 @@ export class ShelfHelper {
             logError(`Failed to send ${filePath} to ${devicePath}`, e);
             return false;
         }
+    }
+
+    // GSConnect queues each shareFile as its own transfer, so several files
+    // are simply sent one after another. Returns how many were dispatched.
+    sendFilesToDevice(devicePath, paths) {
+        return paths.filter(p => this.sendFileToDevice(devicePath, p)).length;
+    }
+
+    formatSize(bytes) {
+        return this._formatSize(bytes);
     }
 
     // --- Formatting Helper ---

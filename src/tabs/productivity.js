@@ -229,28 +229,6 @@ export const ProductivityTabs = {
     _renderHomeTab() {
         let panel = new St.BoxLayout({ style_class: 'notchnux-panel nook-home', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
 
-        // Greeting + weather chip.
-        let now = new Date();
-        let hour = now.getHours();
-        let greeting = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-        let head = new St.BoxLayout({ style_class: 'nook-home-head', x_expand: true });
-        let titles = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
-        titles.add_child(label(greeting, 'nook-home-greeting'));
-        titles.add_child(label(fmt(now, { weekday: 'long', month: 'long', day: 'numeric' }), 'nook-home-date'));
-        head.add_child(titles);
-        let w = this._weather.weatherData;
-        if (w.loaded) {
-            let chip = new St.Button({ style_class: 'nook-home-weather', y_align: Clutter.ActorAlign.CENTER, can_focus: true });
-            let row = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
-            row.add_child(new St.Icon({ icon_name: w.icon, icon_size: 18, y_align: Clutter.ActorAlign.CENTER }));
-            row.add_child(label(w.temp, 'nook-home-weather-temp'));
-            chip.set_child(row);
-            chip.connect('clicked', () => this._switchTab('weather'));
-            addPressFeedback(chip);
-            head.add_child(chip);
-        }
-        panel.add_child(head);
-
         let grid = new St.BoxLayout({ style_class: 'nook-home-grid', x_expand: true });
         let left = new St.BoxLayout({ style_class: 'nook-home-col', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
         let right = new St.BoxLayout({ style_class: 'nook-home-col nook-home-side', orientation: Clutter.Orientation.VERTICAL });
@@ -305,11 +283,21 @@ export const ProductivityTabs = {
         head.add_child(eb);
         if (upcoming.length > 1)
             head.add_child(label(`+${upcoming.length - 1} more today`, 'nook-card-meta'));
+        let w = this._weather.weatherData;
+        if (w.loaded) {
+            let chip = new St.Button({ style_class: 'nook-home-weather', y_align: Clutter.ActorAlign.CENTER, can_focus: true,
+                accessible_name: 'Weather' });
+            let row = new St.BoxLayout({ y_align: Clutter.ActorAlign.CENTER });
+            row.add_child(new St.Icon({ icon_name: w.icon, icon_size: 14, y_align: Clutter.ActorAlign.CENTER }));
+            row.add_child(label(w.temp, 'nook-home-weather-temp'));
+            chip.set_child(row);
+            chip.connect('clicked', () => this._switchTab('weather'));
+            head.add_child(chip);
+        }
         box.add_child(head);
 
         if (!next) {
             box.add_child(label('Nothing else today', 'nook-home-agenda-title nook-dim'));
-            box.add_child(label('Your calendar is clear.', 'nook-home-agenda-sub'));
             return c;
         }
         let row = new St.BoxLayout({ style_class: 'nook-home-agenda-row', x_expand: true });
@@ -354,14 +342,14 @@ export const ProductivityTabs = {
             let open = this._prod.openTasks;
             count.set_text(open.length ? `${open.length} open` : `${this._prod.doneToday} done today`);
             if (open.length === 0) {
-                list.add_child(label('Nothing on your list. Nice.', 'nook-home-empty'));
+                list.add_child(label('No open tasks', 'nook-home-empty'));
                 return;
             }
             for (let t of open.slice(0, HOME_TASKS))
                 list.add_child(this._buildTaskRow(t, { compact: true }));
             if (open.length > HOME_TASKS) {
                 let more = new St.Button({ style_class: 'nook-link', x_align: Clutter.ActorAlign.START, can_focus: true,
-                    label: `${open.length - HOME_TASKS} more in Tasks →` });
+                    label: `${open.length - HOME_TASKS} more in Tasks` });
                 more.connect('clicked', () => this._switchTab('tasks'));
                 list.add_child(more);
             }

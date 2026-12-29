@@ -36,9 +36,11 @@ export const TAB_DEFS = [
     { id: 'system',        label: 'Tray',     icon: 'emblem-system-symbolic' },
     { id: 'shelf',         label: 'Shelf',    icon: 'view-list-symbolic' },
     { id: 'notes',         label: 'Notes',    icon: 'document-edit-symbolic' },
-    { id: 'clipboard',     label: 'Clipboard', icon: 'edit-paste-symbolic' },
     { id: 'studio',        label: 'Studio',   icon: 'camera-web-symbolic' },
-    { id: 'wallpaper',     label: 'Wallpaper', icon: 'preferences-desktop-wallpaper-symbolic' }
+    { id: 'wallpaper',     label: 'Wallpaper', icon: 'preferences-desktop-wallpaper-symbolic' },
+    { id: 'usage',         label: 'AI',       icon: 'power-profile-performance-symbolic' },
+    { id: 'apps',          label: 'Apps',     icon: 'view-list-bullet-symbolic' },
+    { id: 'devices',       label: 'Devices',  icon: 'audio-headphones-symbolic' }
 ];
 
 // Auto-enhancement strengths — the tuned defaults used when the user leaves
@@ -164,6 +166,11 @@ export const FEATURE_DEFS = [
     { id: 'pillBatteryPercent', label: 'Battery percentage on pill', description: 'Show the battery percentage next to the battery icon on the collapsed pill.', default: true },
     { id: 'showPrivacy',       label: 'Privacy indicators',   description: 'Show mic/camera in-use dots on the collapsed pill.',        default: true },
     { id: 'pillMarquee',       label: 'Scrolling track title', description: 'Scroll long track titles across the pill while playing.',  default: true },
+    { id: 'pillDate',          label: 'Date on pill',         description: 'Show the date beside the time on the closed pill.',        default: true },
+    { id: 'pillSongTitle',     label: 'Song title in the pill', description: 'While a song is loaded, show its title in place of the clock.', default: false },
+    { id: 'vinylPlayer',       label: 'Spinning record',      description: 'Show the cover as a spinning record in the Music tab.',     default: false },
+    { id: 'hoverOpen',         label: 'Open on hover',        description: 'Open the notch when the pointer rests on it. When off, click to open.', default: true },
+    { id: 'hoverTabs',         label: 'Switch tabs on hover', description: 'Open a tab after the pointer rests on it for 150 ms.',      default: false },
     { id: 'weatherAutoRefresh', label: 'Auto-refresh weather', description: 'Periodically refresh weather in the background.',           default: true },
     { id: 'calendarSync',      label: 'Calendar sync',        description: 'Pull events from GNOME Online Accounts into the Calendar tab.', default: true },
     { id: 'notifPeek',         label: 'Notification peek',    description: 'Expand the pill into a banner when a notification arrives.',   default: true },
@@ -179,8 +186,20 @@ export const FEATURE_DEFS = [
     { id: 'pillStats',         label: 'Stats in the pill',    description: 'Show memory and CPU in the pill when nothing else is live. Read every 2 seconds, only while on.', default: false },
     { id: 'swipeGestures',     label: 'Swipe gestures',       description: 'Two-finger swipe sideways on the pill to skip tracks; swipe down to open, up to close.', default: true },
     { id: 'lyricsOnline',      label: 'Look up lyrics online', description: 'Fetch timed lyrics for the playing song from lrclib.net (sends the song’s title, artist, album and length).', default: true },
+    { id: 'phoneCalls',        label: 'Phone calls',          description: 'Show incoming calls from your phone as a card in the notch with Answer and Decline, then a call timer and hang-up. Answering and declining need the phone paired over Bluetooth (call audio stays on the phone); with GSConnect alone, Decline silences the ringer.', default: true },
+    { id: 'aiUsage',           label: 'AI usage',             description: 'Show how much of your Claude and Codex plan limits you’ve used (the AI tab), with an alert at 80 % and 95 %. Reads the sign-ins Claude Code and Codex keep on this computer and sends them only to Anthropic and OpenAI, every 10 minutes while on.', default: false },
+    { id: 'appUsage',          label: 'App usage',            description: 'Count how long each app has the focus and show it in the Apps tab. The times stay on this computer for 30 days.', default: false },
+    { id: 'clipboardHistory',  label: 'Clipboard history',    description: 'Keep the last 20 texts you copy in the Shelf’s Clipboard view. Kept in memory on this computer only; passwords are skipped and only pinned clips are saved.', default: false },
     { id: 'topScroll',         label: 'Scroll top edge to switch workspaces', description: 'Restore top-edge scroll-to-switch-workspace when the panel is hidden — scroll anywhere along the top of the screen to move between workspaces.', default: false }
 ];
+
+// Milliseconds.
+export const MOTION_RANGE = { min: 250, max: 1000, normal: 550 };
+export const HOVER_RANGE = { min: 60, max: 1000, normal: 120 };
+
+function clampMs(value, range) {
+    return Number.isFinite(value) ? Math.round(Math.max(range.min, Math.min(range.max, value))) : range.normal;
+}
 
 const DEFAULT_ACCENT = '#7aa2ff';
 
@@ -269,9 +288,6 @@ export class ConfigStore {
         let tabs = {};
         for (let t of TAB_DEFS)
             tabs[t.id] = true;
-        // Clipboard history reads everything the user copies, so it is
-        // opt-in: off until enabled in Preferences → Tabs.
-        tabs.clipboard = false;
         let features = {};
         for (let f of FEATURE_DEFS)
             features[f.id] = f.default;
@@ -299,7 +315,10 @@ export class ConfigStore {
             // Keep Awake survives a lock/unlock (the extension is re-enabled).
             keepAwake: false,
             // Music tab shows synced lyrics in place of the vinyl + knob.
-            musicLyrics: false
+            musicLyrics: false,
+            // Opening time, and how long the pointer rests before opening.
+            motionMs: MOTION_RANGE.normal,
+            hoverDelay: HOVER_RANGE.normal
         };
     }
 
@@ -340,6 +359,11 @@ export class ConfigStore {
                 data = { ...data, ...parsed };
                 data.tabs = { ...this._defaults().tabs, ...(parsed.tabs ?? {}) };
                 data.features = { ...this._defaults().features, ...(parsed.features ?? {}) };
+                // Clipboard history used to be its own (opt-in) tab; it now
+                // lives in the Shelf. Keep it on for anyone who had enabled it.
+                if (parsed.features?.clipboardHistory === undefined && parsed.tabs?.clipboard === true)
+                    data.features.clipboardHistory = true;
+                delete data.tabs.clipboard;
                 data.wallpaper = { ...WALLPAPER_DEFAULTS, ...(parsed.wallpaper ?? {}) };
                 data.blur = { ...BLUR_DEFAULTS, ...(parsed.blur ?? {}) };
                 data.trayMirror = (parsed.trayMirror && typeof parsed.trayMirror === 'object')
@@ -493,6 +517,23 @@ export class ConfigStore {
     setKeepAwake(on) {
         this._refresh();
         this._data.keepAwake = !!on;
+        this._save();
+    }
+
+    get motionMs() {
+        return clampMs(this._data.motionMs, MOTION_RANGE);
+    }
+    setMotionMs(ms) {
+        this._refresh();
+        this._data.motionMs = clampMs(ms, MOTION_RANGE);
+        this._save();
+    }
+    get hoverDelay() {
+        return clampMs(this._data.hoverDelay, HOVER_RANGE);
+    }
+    setHoverDelay(ms) {
+        this._refresh();
+        this._data.hoverDelay = clampMs(ms, HOVER_RANGE);
         this._save();
     }
 

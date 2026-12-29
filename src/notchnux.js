@@ -11,6 +11,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
+import * as Slider from 'resource:///org/gnome/shell/ui/slider.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
 import { SystemHelper } from './helpers/system.js';
@@ -21,25 +22,29 @@ import { ShelfHelper } from './helpers/shelf.js';
 import { FileDropBridge } from './helpers/filedrop.js';
 import { WallpaperHelper } from './helpers/wallpaper.js';
 import { SlitDeck } from './helpers/slitdeck.js';
-import { Vinyl, AlbumArtDisc, Knob, AnalogClock, EqBars, CameraView, ACCENT, setAccent, accentHex, accentRgbStr } from './helpers/widgets.js';
+import { Vinyl, AlbumArtDisc, AnalogClock, EqBars, CameraView, ACCENT, setAccent, accentHex, accentRgbStr } from './helpers/widgets.js';
 import { TAB_DEFS, FEATURE_DEFS, blurPreset } from './helpers/config.js';
 import { fmt } from './helpers/format.js';
-import { GlassBackdrop, createShoulder, SHOULDER_SIZE, PILL_HEIGHT } from './helpers/island.js';
+import { GlassBackdrop, ISLAND_RGB, createShoulder, shoulderFor, SHOULDER_SIZE, PILL_HEIGHT } from './helpers/island.js';
 import { springTo, stopSpring, addPressFeedback } from './helpers/motion.js';
+import { coverTint } from './helpers/covertint.js';
 import { installProductivity } from './tabs/productivity.js';
-import { installLedge, swapContent } from './tabs/ledge.js';
+import { installLedge } from './tabs/ledge.js';
 import { installTray } from './tabs/tray.js';
+import { installPhone } from './tabs/phone.js';
+import { installUsage } from './tabs/usage.js';
+import { installApps } from './tabs/apps.js';
 import { logError } from './helpers/log.js';
 
 // Configuration constants
-// Minimum idle width. _pillWidth() measures the actual content (clock + battery
-// + privacy dots) and grows past this when the clock string is long, so the
-// time never has to ellipsize into "3:...". This is just the floor so a short
-// clock still gets a comfortably wide pill.
-const PILL_WIDTH = 260;
-// Minimum width while a track is playing (title zone present). Same deal:
-// content measurement can push wider, this is the floor.
-const PILL_WIDTH_MUSIC = 340;
+// The collapsed pill hugs its content with the clock dead centre: both sides
+// get the width of the wider one. This floor only applies before the pill is
+// on the stage and can be measured.
+const PILL_WIDTH = 132;
+// Space between the clock and whatever sits beside it.
+const PILL_GAP = 8;
+// Longest song title the pill shows before it scrolls.
+const PILL_TITLE_MAX = 170;
 
 // 12-hour clock with an explicit AM/PM marker (e.g. "5:04 PM"). Forcing
 // hour12 keeps the format stable regardless of the user's locale, so the pill
@@ -47,16 +52,24 @@ const PILL_WIDTH_MUSIC = 340;
 const PILL_TIME_FMT = { hour: 'numeric', minute: '2-digit', hour12: true };
 // Weekday + day-of-month prefix shown before the time (e.g. "Thu, 19"). Kept
 // short so the whole clock stays compact and comfortably centered in the pill.
-const PILL_DATE_FMT = { weekday: 'short', day: 'numeric' };
-// Compose the full pill clock text: "Thu, 19  ·  3:19 PM".
-function pillClockText(date) {
-    return `${fmt(date, PILL_DATE_FMT)}  ·  ${fmt(date, PILL_TIME_FMT)}`;
+const HEAD_DATE_FMT = { weekday: 'short', day: 'numeric', month: 'short' };
+// Compose the full pill clock text: "Thu 19  3:19 PM".
+function pillClockText(date, withDate) {
+    let time = fmt(date, PILL_TIME_FMT);
+    return withDate ? `${fmt(date, { weekday: 'short' })} ${date.getDate()}  ${time}` : time;
 }
-// Dashboard width is fixed for a stable, centered card; height is measured
-// from the active tab's content so each tab is only as tall as it needs.
-// Widened to match the "Nook" concept's 560px glass panel proportions.
-const DASHBOARD_WIDTH = 560;
-const DASHBOARD_MIN_HEIGHT = 150;
+// Dashboard width: wide and short. Height is measured from the active tab, so
+// each tab is only as tall as it needs. See _dashWidth().
+const DASHBOARD_WIDTH = 640;
+const DASHBOARD_WIDTH_LYRICS = 720;
+const DASHBOARD_WIDTH_MAX = 800;
+// Resting on a tab this long opens it (feature `hoverTabs`).
+const TAB_DWELL_MS = 150;
+// Shelf: books per ledge, and the largest image drawn as its own thumbnail
+// (bigger ones show the file-type icon instead of decoding megapixels).
+const SHELF_COLS = 5;
+const SHELF_THUMB_MAX = 25 * 1024 * 1024;
+const DASHBOARD_MIN_HEIGHT = 168;
 
 // Transient "peek" banner shown when a notification arrives: the pill grows
 // into a compact two-line card (icon + title + body), then auto-collapses.
@@ -149,12 +162,14 @@ export const NotchNux = GObject.registerClass({
         // Clipped: during the expand/collapse spring the box is briefly smaller
         // than the dashboard fading in or out, and unclipped content hung below
         // the rounded bottom edge for a few frames.
-        this._surface = new St.BoxLayout({
+        // Two layers share it and cross-fade: the resting column (pill, alert,
+        // notification banner) and the open dashboard.
+        this._surface = new St.Widget({
             style_class: 'notchnux-island',
             x_expand: true,
             y_expand: true,
             clip_to_allocation: true,
-            orientation: Clutter.Orientation.VERTICAL });
+            layout_manager: new Clutter.BinLayout() });
         this.add_child(this._surface);
 
         // 1. Collapsed pill
@@ -169,9 +184,19 @@ export const NotchNux = GObject.registerClass({
         this._compactStack = new St.Widget({
             layout_manager: new Clutter.BinLayout(), x_expand: true });
         this._compactStack.add_child(this._pill);
-        this._surface.add_child(this._compactStack);
-        this._surface.add_child(this._dashboard);
-        this._surface.add_child(this._notifBanner);
+        this._restColumn = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true, y_expand: true, y_align: Clutter.ActorAlign.START });
+        this._restColumn.add_child(this._compactStack);
+        this._restColumn.add_child(this._notifBanner);
+        this._surface.add_child(this._restColumn);
+        // The dashboard keeps its final width while the island springs around
+        // it (a FixedLayout never squeezes its child), so opening and closing
+        // never lays the tab out again: _syncIslandShape only moves it.
+        this._dashHolder = new St.Widget({
+            layout_manager: new Clutter.FixedLayout(), x_expand: true, y_expand: true });
+        this._dashHolder.add_child(this._dashboard);
+        this._surface.add_child(this._dashHolder);
 
         this._dashboard.visible = false;
         this._notifBanner.visible = false;
@@ -179,6 +204,9 @@ export const NotchNux = GObject.registerClass({
         this._initProductivity();
         // Alerts, hide-when-idle, launcher, clipboard, lyrics, keep awake…
         this._initLedge();
+        this._initPhone();
+        this._initUsage();
+        this._syncAppUsage();
         // Recolour the active-state chrome to match the persisted accent.
         this._applyAccentStyles();
         // Shoulders + the (hidden unless enabled) glass backdrop.
@@ -199,6 +227,9 @@ export const NotchNux = GObject.registerClass({
         this.connect('enter-event', (a, e) => this._onCrossing(e, true));
         this.connect('leave-event', (a, e) => this._onCrossing(e, false));
         this.connect('button-press-event', (a, e) => this._onClicked(e));
+        // Every button inside the island dips while it is held. Attached to a
+        // button the first time it is pressed, so tabs build no extra handlers.
+        this.connect('captured-event', (a, e) => this._feelPress(e));
 
         // Click anywhere else on the stage collapses the dashboard.
         this._stageClickId = global.stage.connect('button-press-event', (s, e) => this._onStageClicked(e));
@@ -299,7 +330,7 @@ export const NotchNux = GObject.registerClass({
         let wasVisible = host.visible;
         host.visible = true;
         this._dashboard.visible = true;
-        this._dashboard.get_preferred_height(DASHBOARD_WIDTH);
+        this._measureDashboardHeight();
         this._dashboard.visible = false;
         host.visible = wasVisible;
     }
@@ -488,7 +519,14 @@ export const NotchNux = GObject.registerClass({
         this._releaseKeyboard();
         if (!shellGone)
             this._closeScanOverlay();
+        if (this._tabDwellId) {
+            GLib.Source.remove(this._tabDwellId);
+            this._tabDwellId = 0;
+        }
         this._destroyLedge();
+        this._destroyPhone();
+        this._destroyUsage();
+        this._destroyAppUsage();
         this._destroyProductivity();
         stopSpring(this);
         this._railTimeline?.stop();
@@ -650,7 +688,7 @@ export const NotchNux = GObject.registerClass({
             let g = this._restGeometry();
             this.set_position(g.x, g.y);
         } else {
-            let width = this.isExpanded ? DASHBOARD_WIDTH : this._pillWidth();
+            let width = this.isExpanded ? this._dashWidth() : this._pillWidth();
             this.set_position(monitor.x + Math.floor((monitor.width - width) / 2), monitor.y);
         }
         // Keep the top-edge scroll strip aligned to the (possibly new) primary
@@ -665,22 +703,29 @@ export const NotchNux = GObject.registerClass({
         // content stack; it must not count toward the target height.
         let leaving = [...(this._leavingHosts ?? [])].filter(h => h.visible);
         for (let h of leaving) h.visible = false;
-        // Measure at exactly the dashboard width. (The rail can want to be
-        // wider than the card, so don't let its preferred width inflate the
-        // measuring width — that would under-report the content height.)
-        let [, natHeight] = this._dashboard.get_preferred_height(DASHBOARD_WIDTH);
+        let width = this._dashWidth();
+        if (this._dashboard.width !== width)
+            this._dashboard.set_width(width);
+        let [, natHeight] = this._dashboard.get_preferred_height(width);
         for (let h of leaving) h.visible = true;
-        // The pill now stays pinned above the dashboard inside the surface, so
-        // the expanded box must be tall enough for both. Add the pill's height.
-        let pillH = 0;
-        if (this._pill && this._pill.visible) {
-            let [, natPillH] = this._pill.get_preferred_height(DASHBOARD_WIDTH);
-            // +14 for the expanded pill's bottom margin (CSS margins aren't
-            // reported by get_preferred_height, so account for it explicitly).
-            pillH = Math.ceil(natPillH) + 14;
-        }
-        // Add the surface's own vertical padding (top + bottom) so nothing clips.
-        return Math.max(DASHBOARD_MIN_HEIGHT, Math.ceil(natHeight) + pillH + 40);
+        return Math.max(DASHBOARD_MIN_HEIGHT, Math.ceil(natHeight));
+    }
+
+    // How wide the open island is. Grows for the lyrics column and when the
+    // header holds more shortcuts than fit.
+    _dashWidth() {
+        let want = this._activeTab === 'media' && this._mediaUi?.lyricsOn
+            ? DASHBOARD_WIDTH_LYRICS : DASHBOARD_WIDTH;
+        let tabs = this._tabStrip?.get_n_children() ?? 0;
+        want = Math.min(DASHBOARD_WIDTH_MAX, Math.max(want, 400 + tabs * 34));
+        let monitor = Main.layoutManager.primaryMonitor;
+        return monitor ? Math.min(want, monitor.width - 60) : want;
+    }
+
+    // Open/close speed from Preferences, applied to a duration designed for
+    // the default 550 ms.
+    _pace(ms) {
+        return Math.round(ms * this._config.motionMs / 550);
     }
 
     // Animate the widget to fit the active tab's content. Called after any
@@ -691,10 +736,10 @@ export const NotchNux = GObject.registerClass({
         let monitor = Main.layoutManager.primaryMonitor;
         if (!monitor) return;
         let targetHeight = this._measureDashboardHeight();
-        let targetX = monitor.x + Math.floor((monitor.width - DASHBOARD_WIDTH) / 2);
-        // Barely-underdamped: content-size changes settle with a hint of give.
-        springTo(this, { x: targetX, y: monitor.y, width: DASHBOARD_WIDTH, height: targetHeight },
-            { duration: 440, damping: 0.86 });
+        let width = this._dashWidth();
+        let targetX = monitor.x + Math.floor((monitor.width - width) / 2);
+        springTo(this, { x: targetX, y: monitor.y, width, height: targetHeight },
+            { duration: this._pace(460), damping: 1 });
     }
 
     // True if `actor` is this widget or any descendant.
@@ -724,18 +769,23 @@ export const NotchNux = GObject.registerClass({
         this._pill = new St.BoxLayout({
             style_class: 'notchnux-pill-content',
             x_expand: true,
-            y_expand: true,
-            y_align: Clutter.ActorAlign.CENTER });
+            y_align: Clutter.ActorAlign.START });
 
-        // --- Left zone: music (hidden unless a player has media) ---
-        // Animated 4-bar equaliser + scrolling title.
+        // --- Left: the playing song's cover (a note until it loads) ---
         this._pillMusicBox = new St.BoxLayout({
             style_class: 'notchnux-pill-music',
             y_align: Clutter.ActorAlign.CENTER,
             visible: false });
 
-        this._pillEq = new EqBars();
-        this._pillMusicBox.add_child(this._pillEq);
+        let coverStack = new St.Widget({ style_class: 'nn-pill-cover', width: 20, height: 20,
+            layout_manager: new Clutter.BinLayout(), y_align: Clutter.ActorAlign.CENTER });
+        coverStack.add_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 12,
+            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER }));
+        this._pillCover = new AlbumArtDisc(20);
+        this._pillCover.add_style_class_name('nn-pill-cover-art');
+        coverStack.add_child(this._pillCover);
+        this._pillMusicBox.add_child(coverStack);
+        this._pill.add_child(this._pillMusicBox);
 
         // The title is clipped to a fixed width; when it overflows we marquee it
         // via _startPillMarquee. For a seamless (infinite) loop the text is drawn
@@ -745,6 +795,7 @@ export const NotchNux = GObject.registerClass({
             style_class: 'notchnux-pill-title-clip',
             clip_to_allocation: true,
             y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
             layout_manager: new Clutter.BinLayout() });
         // The track holds both copies side by side; it's what we translate.
         this._pillTitleTrack = new St.BoxLayout({
@@ -767,24 +818,15 @@ export const NotchNux = GObject.registerClass({
         this._pillTitleTrack.add_child(this._pillTitle);
         this._pillTitleTrack.add_child(this._pillTitle2);
         this._pillTitleClip.add_child(this._pillTitleTrack);
-        this._pillMusicBox.add_child(this._pillTitleClip);
-
-        this._pill.add_child(this._pillMusicBox);
-
         // --- Center zone: clock ---
-        // The clock sits IN the flow, flanked by two expanding spacers so it
-        // centres in the space left over between the music zone and the
-        // battery/privacy zone. The LEFT spacer additionally carries a reserve
-        // that mirrors the right-hand zone's width (see _balancePillClock): when
-        // music is off the left zone is empty, so without this the centred clock
-        // would drift right toward the battery/mute icons. Reserving matching
-        // space on the left keeps the clock visually centred in the pill and
-        // lets the otherwise-empty left side hold the date/time instead.
+        // The clock sits between two spacers. _balancePillClock gives the
+        // lighter side's spacer the difference, so the clock stays centred
+        // whatever is beside it.
         this._pillClockLeftSpacer = new St.Widget({ x_expand: true });
         this._pill.add_child(this._pillClockLeftSpacer);
 
         this._pillClock = new St.Label({
-            text: pillClockText(new Date()),
+            text: pillClockText(new Date(), this._config.isFeatureEnabled('pillDate')),
             style_class: 'notchnux-pill-clock',
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER });
@@ -794,9 +836,17 @@ export const NotchNux = GObject.registerClass({
         this._pillClock.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
         this._pillClock.clutter_text.single_line_mode = true;
         this._pill.add_child(this._pillClock);
+        // With "Song title in the pill" on, the title stands in for the clock.
+        this._pill.add_child(this._pillTitleClip);
 
         this._pillClockRightSpacer = new St.Widget({ x_expand: true });
         this._pill.add_child(this._pillClockRightSpacer);
+
+        // --- Right: bars while a song is loaded ---
+        this._pillEq = new EqBars();
+        this._pillEq.y_align = Clutter.ActorAlign.CENTER;
+        this._pillEq.visible = false;
+        this._pill.add_child(this._pillEq);
 
         // --- Right zone: battery icon + percentage, pinned to the right. ---
         this._pillBatteryBox = new St.BoxLayout({
@@ -918,7 +968,16 @@ export const NotchNux = GObject.registerClass({
         textCol.add_child(this._notifPeekBody);
         row.add_child(textCol);
         this._notifPeekMain.set_child(row);
-        this._notifBanner.add_child(this._notifPeekMain);
+        // The main area shares a row with the call card's round buttons
+        // (hidden for ordinary notifications), Dynamic Island style. They sit
+        // beside the main Button rather than inside it, so they get their
+        // own clicks.
+        let top = new St.BoxLayout({ style_class: 'nook-notif-peek-top', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
+        top.add_child(this._notifPeekMain);
+        this._notifCallButtons = new St.BoxLayout({ style_class: 'nn-call-buttons', orientation: Clutter.Orientation.HORIZONTAL,
+            y_align: Clutter.ActorAlign.CENTER, visible: false });
+        top.add_child(this._notifCallButtons);
+        this._notifBanner.add_child(top);
 
         // --- Bottom: a row of the notification's action buttons, populated per
         //     notification. Hidden when the notification has no actions. ---
@@ -951,6 +1010,9 @@ export const NotchNux = GObject.registerClass({
     // clicked the real shell banner) and collapse. Falls back to just opening
     // the Notifications tab if the notification is gone or can't be activated.
     _activateCurrentNotification() {
+        // The call card has its own buttons; its body does nothing.
+        if (this._callPeek && this._peekNotification === this._callPeek.token)
+            return;
         let n = this._peekNotification;
         this._hideNotificationPeek(true);
         let activated = false;
@@ -993,7 +1055,10 @@ export const NotchNux = GObject.registerClass({
                 // Run the app's action handler, then collapse. Guard it — a
                 // throwing callback must not leave the peek stuck open.
                 try {
-                    if (typeof action.callback === 'function') action.callback();
+                    // GNOME 50: MessageTray.Action.activate(); older shells
+                    // handed out plain {label, callback} objects.
+                    if (typeof action.activate === 'function') action.activate();
+                    else if (typeof action.callback === 'function') action.callback();
                 } catch (e) {
                     logError('notification action failed', e);
                 }
@@ -1103,7 +1168,22 @@ export const NotchNux = GObject.registerClass({
         this._gridButton.connect('clicked', () => this._toggleLauncher());
         this._attachTrayTooltip(this._gridButton, 'All', () => this._activeTab !== 'launcher');
 
+        // Status on the right of the same row: battery, date, time.
+        this._headBattery = new St.BoxLayout({ style_class: 'nn-head-battery', y_align: Clutter.ActorAlign.CENTER });
+        this._headBatteryIcon = new St.Icon({ icon_size: 14, y_align: Clutter.ActorAlign.CENTER });
+        this._headBatteryLabel = new St.Label({ y_align: Clutter.ActorAlign.CENTER });
+        this._headBattery.add_child(this._headBatteryIcon);
+        this._headBattery.add_child(this._headBatteryLabel);
+        this._headDate = new St.Label({ style_class: 'nn-head-date', y_align: Clutter.ActorAlign.CENTER });
+        this._headTime = new St.Label({ style_class: 'nn-head-time', y_align: Clutter.ActorAlign.CENTER });
+        for (let l of [this._headBatteryLabel, this._headDate, this._headTime])
+            l.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+
+        this._headerWrap = headerWrap;
         headerWrap.add_child(rail);
+        headerWrap.add_child(this._headBattery);
+        headerWrap.add_child(this._headDate);
+        headerWrap.add_child(this._headTime);
         headerWrap.add_child(this._gridButton);
         headerWrap.add_child(this._moreButton);
         this._dashboard.add_child(headerWrap);
@@ -1113,7 +1193,6 @@ export const NotchNux = GObject.registerClass({
         if (!this._tabOrder.includes(this._activeTab) && this._activeTab !== 'launcher')
             this._activeTab = this._tabOrder[0];
         this._tabButtons[this._activeTab]?.add_style_class_name('notchnux-tab-btn-active');
-        this._tintTabButton(this._activeTab, true);
         this._syncRail();
     }
 
@@ -1172,6 +1251,7 @@ export const NotchNux = GObject.registerClass({
             }
             btn.set_child(row);
             btn.connect('clicked', () => this._switchTab(id));
+            btn.connect('notify::hover', () => this._onTabHover(id, btn.hover));
             addPressFeedback(btn, 0.92);
             this._attachTrayTooltip(btn, tab.label, () => id !== this._activeTab);
             this._tabStrip.add_child(btn);
@@ -1193,8 +1273,26 @@ export const NotchNux = GObject.registerClass({
             this._railPlaced = false;
             this._queueRailPlacement();
         }
-        this._gridButton?.set_style(this._activeTab === 'launcher'
-            ? `color: ${accentHex()}; background-color: rgba(${accentRgbStr()}, 0.16);` : null);
+        if (this._activeTab === 'launcher')
+            this._gridButton?.add_style_class_name('nn-head-on');
+        else
+            this._gridButton?.remove_style_class_name('nn-head-on');
+    }
+
+    // "Switch tabs on hover": rest on a tab briefly and it opens.
+    _onTabHover(id, hover) {
+        if (this._tabDwellId) {
+            GLib.Source.remove(this._tabDwellId);
+            this._tabDwellId = 0;
+        }
+        if (!hover || id === this._activeTab || !this._config.isFeatureEnabled('hoverTabs'))
+            return;
+        this._tabDwellId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TAB_DWELL_MS, () => {
+            this._tabDwellId = 0;
+            if (this.isExpanded && this._tabButtons[id]?.hover)
+                this._switchTab(id);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // The "more" menu: NotchNux settings, then GNOME's own session actions
@@ -1653,20 +1751,10 @@ export const NotchNux = GObject.registerClass({
     // from the current ACCENT. Inline style wins over the style class, so this
     // recolours the active tab pill without touching the CSS. Called on
     // startup, after a rebuild, and whenever accent changes.
-    // The active tab's icon and label take the accent (inline, since the
-    // accent is user-chosen); the others fall back to the stylesheet.
-    _tintTabButton(id, active) {
-        this._tabButtons?.[id]?.set_style(active ? `color: ${accentHex()};` : null);
-    }
-
     _applyAccentStyles() {
-        let rgb = accentRgbStr();
-        // The travelling indicator under the active tab carries the accent.
-        this._tabIndicator?.set_style(`background-color: rgba(${rgb}, 0.16);`);
-        this._tintTabButton(this._activeTab, true);
         // The collapsed pill's EQ bars are built once, so recolour them live.
         if (this._pillEq)
-            this._pillEq.setAccentColor();
+            this._pillEq.setColor(this._musicTint);
         // Keep the Alerts tab count pill in sync with the new accent.
         this._updateTabCountBadge();
     }
@@ -1685,15 +1773,26 @@ export const NotchNux = GObject.registerClass({
         for (let sh of this._shoulders)
             this.add_child(sh);
         this._glass = new GlassBackdrop();
-        this.insert_child_below(this._glass.actor, this._surface);
+        // The island's fill has a layer of its own: restyling the surface
+        // restyles everything inside it, too much for every frame of a spring.
+        this._skin = new St.Widget({ x_expand: true, y_expand: true, reactive: false });
+        this._skin.set_pivot_point(0.5, 0);
+        this.insert_child_below(this._skin, this._surface);
+        this.insert_child_below(this._glass.actor, this._skin);
         this._blurActive = false;
 
-        let sync = () => this._syncIslandShape();
+        // A spring writes several of these per frame and then asks once.
+        let sync = () => {
+            if (!this._nnBatch)
+                this._syncIslandShape();
+        };
         for (let prop of ['x', 'y', 'width', 'height'])
             this.connect(`notify::${prop}`, sync);
         // Corner radius comes from the island's CSS class (pill/peek/open).
         this._surface.connect('style-changed', () => {
             this._islandRadiusCache = null;
+            if (!this._radiusFlight)
+                this._paintSkin();
             sync();
         });
         // The hover swell scales the surface; keep the shoulders and the glass
@@ -1714,34 +1813,90 @@ export const NotchNux = GObject.registerClass({
     }
 
     // motion.js hooks: hold the glass buffers at one size covering the whole
-    // spring (with room for the overshoot) instead of resizing every frame.
+    // spring instead of resizing every frame.
     _onSpringStart(from, target) {
+        this._startRadiusFlight(from, target);
         if (!this._blurActive || !this._glass)
             return;
         let w = Math.max(from.width ?? this.width, target.width ?? this.width);
         let h = Math.max(from.height ?? this.height, target.height ?? this.height);
-        this._glass.setEnvelope(w * 1.05, h * 1.05);
+        this._glass.setEnvelope(w, h);
+        this._syncIslandShape(true);
+    }
+
+    _onSpringFrame() {
+        let f = this._radiusFlight;
+        if (f) {
+            let p = Math.max(0, Math.min(1, (this.height - f.h0) / (f.h1 - f.h0)));
+            f.r = Math.round(f.r0 + (f.r1 - f.r0) * p);
+            this._paintSkin();
+        }
         this._syncIslandShape();
+    }
+
+    // The corner radius belongs to a CSS class, which changes in one step.
+    // While the island springs, it follows the height instead.
+    _startRadiusFlight(from, target) {
+        // Not read from the class: it has changed by now, unpainted.
+        let r0 = this._shownRadius, r1 = this._islandRadius();
+        let h0 = from.height ?? this.height, h1 = target.height ?? this.height;
+        this._radiusFlight = r0 === undefined || r0 === r1 || Math.abs(h1 - h0) < 1
+            ? null : { r0, r1, h0, h1, r: r0 };
+        this._shownRadius = this._radiusFlight ? r0 : r1;
+        this._paintSkin();
+    }
+
+    // Fill and bottom corners of the island, as drawn now.
+    _paintSkin() {
+        if (!this._skin || !this.get_stage())
+            return;
+        let radius = this._radiusFlight?.r ?? this._islandRadius();
+        if (this._radiusFlight)
+            this._shownRadius = radius;
+        let fill = this._skinFill ?? `rgb(${ISLAND_RGB.join(', ')})`;
+        let style = `background-color: ${fill}; border-radius: 0 0 ${radius}px ${radius}px;`;
+        if (this._skin.get_style() !== style)
+            this._skin.set_style(style);
     }
 
     _onSpringSettled() {
+        this._radiusFlight = null;
+        this._shownRadius = this._islandRadius();
+        this._paintSkin();
         if (!this._glass)
             return;
+        // Closing keeps the open strength until the island is small again.
+        if (this._blurActive)
+            this._glass.setBlur(this.isExpanded ? this._blurCfg.expandedRadius : this._blurCfg.collapsedRadius);
         this._glass.setEnvelope(0, 0);
-        this._syncIslandShape();
+        this._syncIslandShape(true);
     }
 
-    _syncIslandShape() {
+    _syncIslandShape(force = false) {
         // Off-stage (during construction) St has no theme node to read.
         if (this._destroyed || !this._glass || !this.get_stage())
             return;
+        // Clutter reports a new size when it is set and again once it is laid
+        // out; do the work once.
         let sx = this._surface.scale_x;
+        let now = [this.x, this.y, this.width, this.height, sx, this._surface.scale_y,
+            this._radiusFlight?.r ?? this._islandRadius(), this._dashboard.width, this._blurActive];
+        if (!force && this._shapeSynced?.every((v, i) => v === now[i]))
+            return;
+        this._shapeSynced = now;
+        this._dashboard.translation_x = Math.round((this.width - this._dashboard.width) / 2);
+        this._skin.scale_x = sx;
+        this._skin.scale_y = this._surface.scale_y;
         let grow = (sx - 1) * this.width / 2;
         this._shoulders[0].translation_x = -SHOULDER_SIZE - grow;
         this._shoulders[1].translation_x = SHOULDER_SIZE + grow;
+        // The flare widens as the island grows taller.
+        let flare = shoulderFor(this.height);
+        for (let sh of this._shoulders)
+            sh.setFlare(flare);
         if (!this._blurActive)
             return;
-        this._glass.sync(this.x, this.y, this.width, this.height, this._islandRadius(),
+        this._glass.sync(this.x, this.y, this.width, this.height, this._radiusFlight?.r ?? this._islandRadius(),
             sx, this._surface.scale_y);
     }
 
@@ -1755,8 +1910,10 @@ export const NotchNux = GObject.registerClass({
 
         if (!cfg.enabled) {
             this._glass.actor.visible = false;
+            this._glass.stop();
             this._glass.setBlur(0);
-            this._surface.set_style(null);
+            this._skinFill = null;
+            this._paintSkin();
             for (let sh of this._shoulders)
                 sh.visible = true;
             this._syncIslandShape();
@@ -1765,13 +1922,14 @@ export const NotchNux = GObject.registerClass({
 
         let p = blurPreset(cfg.preset);
         this._glass.setBlur(this.isExpanded ? cfg.expandedRadius : cfg.collapsedRadius, p.brightness);
-        this._surface.set_style(
-            `background-color: rgba(${p.tint}, ${p.alpha});`);
+        this._skinFill = `rgba(${p.tint}, ${p.alpha})`;
+        this._paintSkin();
         // The shoulders are solid; on glass they would read as two dark tabs.
         for (let sh of this._shoulders)
             sh.visible = false;
         this._glass.actor.visible = true;
-        this._syncIslandShape();
+        this._glass.start();
+        this._syncIslandShape(true);
     }
 
     // Glass strength follows the open/closed state. Applied in one step: the
@@ -1789,13 +1947,11 @@ export const NotchNux = GObject.registerClass({
         let dir = Math.sign(order.indexOf(tabId) - order.indexOf(prev)) || 1;
         this._leaveTab(prev);
         this._tabButtons[prev]?.remove_style_class_name('notchnux-tab-btn-active');
-        this._tintTabButton(prev, false);
         if (prev !== 'launcher')
             this._lastTab = prev;
         this._activeTab = tabId;
         this._syncRail();
         this._tabButtons[tabId]?.add_style_class_name('notchnux-tab-btn-active');
-        this._tintTabButton(tabId, true);
         this._updateTabCountBadge();
         this._animateRail(tabId);
         if (this.isExpanded)
@@ -1928,7 +2084,7 @@ export const NotchNux = GObject.registerClass({
         if (!host) {
             host = new St.BoxLayout({
                 style_class: 'notchnux-tab-host', orientation: Clutter.Orientation.VERTICAL,
-                x_expand: true, y_expand: true, visible: false });
+                x_expand: true, y_expand: true, y_align: Clutter.ActorAlign.START, visible: false });
             this._contentContainer.add_child(host);
             this._tabHosts.set(tab, host);
         }
@@ -1995,7 +2151,6 @@ export const NotchNux = GObject.registerClass({
                 else this._renderFocusTab();
                 break;
             case 'launcher': this._renderLauncherTab(); break;
-            case 'clipboard': this._renderClipboardTab(); break;
             case 'notes': this._renderNotesTab(); break;
             case 'media': this._renderMediaTab(); break;
             case 'system': this._renderSystemTab(); break;
@@ -2005,6 +2160,9 @@ export const NotchNux = GObject.registerClass({
             case 'notifications': this._renderNotificationsTab(); break;
             case 'shelf': this._renderShelfTab(); break;
             case 'wallpaper': this._renderWallpaperTab(); break;
+            case 'usage': this._renderUsageTab(); break;
+            case 'apps': this._renderAppsTab(); break;
+            case 'devices': this._renderDevicesTab(); break;
             }
         } finally {
             this._mountTarget = null;
@@ -2064,8 +2222,8 @@ export const NotchNux = GObject.registerClass({
         case 'launcher':
             this._launcherUi?.update();
             break;
-        case 'clipboard':
-            this._clipUi?.fill();
+        case 'devices':
+            this._devicesUi?.fill();
             break;
         case 'calendar':
         case 'weather':
@@ -2079,9 +2237,8 @@ export const NotchNux = GObject.registerClass({
         }
     }
 
-    // Tab change: the outgoing view shrinks a touch and fades fast, the new
-    // one grows in from the top edge (the same swap the pill and its alerts
-    // use). Transforms and opacity only — never a relayout per frame.
+    // Tab change: the new page slides in from the side its tab is on while the
+    // old one fades off the other way. Transforms and opacity only — never a relayout per frame.
     _presentHost(host, animate, dir) {
         let swap = St.Settings.get().enable_animations && animate;
         for (let h of this._tabHosts.values()) {
@@ -2093,22 +2250,23 @@ export const NotchNux = GObject.registerClass({
                 continue;
             }
             this._leavingHosts.add(h);
-            h.set_pivot_point(0.5, 0);
             h.ease({
-                opacity: 0, scale_x: 0.97, scale_y: 0.97,
+                opacity: 0, translation_x: -dir * 24,
                 duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 onStopped: () => {
                     h.visible = false;
                     h.opacity = 255;
-                    h.scale_x = h.scale_y = 1;
+                    h.translation_x = 0;
                     this._leavingHosts.delete(h);
                 },
             });
         }
         host.remove_all_transitions();
-        host.translation_x = 0;
+        host.visible = true;
+        host.opacity = swap ? 0 : 255;
+        host.translation_x = swap ? dir * 48 : 0;
         if (swap) {
-            swapContent(null, host);
+            host.ease({ opacity: 255, translation_x: 0, duration: 260, mode: Clutter.AnimationMode.EASE_OUT_CUBIC });
             // Hosts overlap during the swap; clip them to the content area.
             this._contentContainer.clip_to_allocation = true;
             if (this._clipResetId) GLib.Source.remove(this._clipResetId);
@@ -2118,10 +2276,6 @@ export const NotchNux = GObject.registerClass({
                     this._contentContainer.clip_to_allocation = false;
                 return GLib.SOURCE_REMOVE;
             });
-        } else {
-            host.visible = true;
-            host.opacity = 255;
-            host.scale_x = host.scale_y = 1;
         }
         if (this.isExpanded && !this._isExpanding)
             this._resizeToContent();
@@ -2157,16 +2311,15 @@ export const NotchNux = GObject.registerClass({
         const REFS = {
             system: ['_trayMeters', '_trayUi'],
             wallpaper: ['_wpDeck', '_wpItems', '_wpSubtitle', '_wpCounter'],
-            calendar: ['_calPanel', '_calAgenda', '_calDateStrip', '_calDateStripRow',
-                '_calSummaryDay', '_calSummaryDate'],
-            shelf: ['_shareStatus'],
-            media: ['_knobValue', '_mediaUi', '_lyricsUi'],
+            calendar: ['_calPanel', '_calAgenda', '_calMonth'],
+            shelf: ['_shareStatus', '_clipUi', '_shelfClipCount'],
+            media: ['_mediaUi', '_lyricsUi'],
             home: ['_homeUi'],
             tasks: ['_tasksUi'],
             focus: ['_focusUi', '_swUi'],
             launcher: ['_launcherUi'],
-            clipboard: ['_clipUi'],
             notes: ['_notesUi'],
+            devices: ['_devicesUi'],
         };
         for (let ref of REFS[tab] ?? [])
             this[ref] = null;
@@ -2175,7 +2328,7 @@ export const NotchNux = GObject.registerClass({
     // Collapsing keeps the Music tab's actors for a fast re-open, but nothing
     // should animate or tick behind a closed notch.
     _pauseMediaAnimations() {
-        this._mediaUi?.vinyl.stopSpin();
+        this._mediaUi?.vinyl?.stopSpin();
         this._mediaUi?.eq.stop();
         this._stopTimelineTick();
     }
@@ -2377,33 +2530,43 @@ export const NotchNux = GObject.registerClass({
         this._musicPlaying = showMusic && info.status === 'Playing';
         let wasVisible = this._pillMusicBox.visible;
         this._pillMusicBox.visible = showMusic;
+        this._pillEq.visible = showMusic;
+        let titled = showMusic && this._config.isFeatureEnabled('pillSongTitle');
+        let titleChanged = titled !== this._pillTitleClip.visible;
+        this._pillTitleClip.visible = titled;
+        this._pillClock.visible = !titled;
 
         if (showMusic) {
             let label = info.artist && info.artist !== 'Unknown Artist'
                 ? `${info.title} — ${info.artist}` : info.title;
             if (this._pillTitle.text !== label) {
                 this._pillTitle.set_text(label);
-                this._startPillMarquee();
+                if (this._pillTitle.get_stage()) {
+                    let w = this._pillTitle.get_preferred_width(-1)[1];
+                    this._pillTitleClip.set_width(Math.min(PILL_TITLE_MAX, Math.ceil(w)));
+                }
+                titleChanged = true;
             }
+            this._syncPillCover(info.albumArt);
             // Bars only bounce while actually playing (and visible); a paused
             // track sits still.
-            if (info.status === 'Playing' && !this._alertShowing && !this._tucked) this._pillEq.start();
+            if (info.status === 'Playing' && !this._alertShowing && !this._tucked && !this.isExpanded) this._pillEq.start();
             else this._pillEq.stop();
         } else {
             this._pillEq.stop();
             this._stopPillMarquee();
             this._pillTitle.set_text('');
         }
+        if (titled && titleChanged)
+            this._startPillMarquee();
 
         // Grow/shrink the pill smoothly to make room for (or reclaim) the title.
-        if (showMusic !== wasVisible) {
-            if (showMusic) {
-                this._pillMusicBox.opacity = 0;
-                this._pillMusicBox.ease({
-                    opacity: 255,
-                    duration: 220,
-                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                });
+        if (showMusic !== wasVisible || titleChanged) {
+            if (showMusic && !wasVisible) {
+                for (let a of [this._pillMusicBox, this._pillEq]) {
+                    a.opacity = 0;
+                    a.ease({ opacity: 255, duration: 220, mode: Clutter.AnimationMode.EASE_OUT_CUBIC });
+                }
             }
             if (!this.isExpanded)
                 this._applyPillWidth();
@@ -2417,6 +2580,33 @@ export const NotchNux = GObject.registerClass({
         this._updateTuck?.();
     }
 
+    // Cover in the pill, and the colour the music controls take from it.
+    _syncPillCover(url) {
+        if (url === this._pillCoverUrl)
+            return;
+        this._pillCoverUrl = url;
+        this._pillCover.setArtPath(null);
+        this._setMusicTint(null);
+        if (!url)
+            return;
+        this._resolveAlbumArt(url, path => {
+            if (this._destroyed || this._pillCoverUrl !== url || !path)
+                return;
+            this._pillCover.setArtPath(path);
+            coverTint(path, tint => {
+                if (!this._destroyed && this._pillCoverUrl === url)
+                    this._setMusicTint(tint);
+            });
+        });
+    }
+
+    // null: no cover, use the accent.
+    _setMusicTint(hex) {
+        this._musicTint = hex;
+        this._pillEq.setColor(hex);
+        this._tintMediaTab();
+    }
+
     _queueMediaUpdate() {
         if (this._mediaUpdateId || this._destroyed)
             return;
@@ -2427,14 +2617,13 @@ export const NotchNux = GObject.registerClass({
         });
     }
 
-    // Volume moved (knob scroll, keyboard keys, another app): only the knob
+    // Volume moved (slider, keyboard keys, another app): only the Music slider
     // and the Tray sound tile care, so never rebuild a whole tab for it.
     _onVolumeChanged() {
         if (this._destroyed) return;
         let ui = this._mediaUi;
         if (ui && this._activeTab === 'media') {
-            ui.knob.setValue(this._system.volume / 100);
-            ui.knobValue.set_text(String(this._system.volume));
+            ui.volume.set(this._system.volume);
         }
         if (this._activeTab === 'system')
             this._syncTraySliders?.();
@@ -2452,8 +2641,10 @@ export const NotchNux = GObject.registerClass({
         if (this._destroyed) return;
         if (!this._invalidateTab('calendar', 'home'))
             return;
-        if (this._activeTab === 'calendar' && this._refreshCalendarAgenda())
+        if (this._activeTab === 'calendar' && this._refreshCalendarAgenda()) {
+            this._calMonth?.show(this._selectedCalendarDate);
             this._resizeToContent();
+        }
         else
             this._renderActiveTab();
     }
@@ -2510,54 +2701,39 @@ export const NotchNux = GObject.registerClass({
             this._updateTuck?.();
     }
 
-    // Even gap (px) the pill keeps between neighbouring zones — the "slot" width
-    // that a `justify-content: space-evenly` layout would distribute. The two
-    // expanding spacers flanking the clock each occupy one of these; sizing the
-    // pill to include them keeps the zones from crowding and never clips a zone.
-    static get _ZONE_GAP() { return 18; }
+    // Width of what sits left and right of the clock, each item with the
+    // box spacing that follows it.
+    _pillSides() {
+        this._pillPrivBox.visible = this._pillPrivBox.get_children().some(c => c.visible);
+        let spacing = this._pill.layout_manager.spacing;
+        let left = 0, right = 0, center = 0, passed = false;
+        for (let c of this._pill.get_children()) {
+            if (c === this._pillClockLeftSpacer) {
+                passed = true;
+                continue;
+            }
+            if (!c.visible || c === this._pillClockRightSpacer)
+                continue;
+            let w = c.get_preferred_width(-1)[1];
+            if (c === this._pillClock || c === this._pillTitleClip)
+                center += w;
+            else if (passed)
+                right += w + spacing;
+            else
+                left += w + spacing;
+        }
+        return { left, right, center, spacing };
+    }
 
-    // Current collapsed-pill width. The pill hugs its content and then spaces the
-    // zones out evenly — like flexbox `justify-content: space-evenly`. The two
-    // x_expand spacers flanking the clock split whatever surplus width exists, so
-    // as long as the pill is wide enough to hold every visible zone PLUS an even
-    // gap between each, nothing truncates and the spacing reads uniform. We size
-    // the pill to exactly that: sum of visible zone widths + one _ZONE_GAP per
-    // interior gap + the content box's padding.
+    // Collapsed pill width: the clock, plus twice the wider side.
     _pillWidth() {
-        let floor = this._pillMusicBox.visible || this._pillFocusBox?.visible || this._pillSwBox?.visible
-            ? PILL_WIDTH_MUSIC : PILL_WIDTH;
-        // Measuring preferred widths queries the theme node, which is only valid
-        // once the actor is on the stage. Before then (early setup / reposition)
-        // fall back to the floor; the real width is applied once staged.
-        if (!this._pillClock || !this._pillClock.get_stage()) return floor;
-
-        // Collect the widths of the zones that are actually visible, in flow
-        // order. The clock is always present; music/battery/priv are optional.
-        let zones = [];
-        if (this._pillFocusBox?.visible)
-            zones.push(this._pillFocusBox.get_preferred_width(-1)[1]);
-        if (this._pillSwBox?.visible)
-            zones.push(this._pillSwBox.get_preferred_width(-1)[1]);
-        if (this._pillStatsBox?.visible)
-            zones.push(this._pillStatsBox.get_preferred_width(-1)[1]);
-        if (this._pillMusicBox.visible)
-            zones.push(this._pillMusicBox.get_preferred_width(-1)[1]);
-        zones.push(this._pillClock.get_preferred_width(-1)[1]);
-        if (this._pillBatteryBox && this._pillBatteryBox.visible)
-            zones.push(this._pillBatteryBox.get_preferred_width(-1)[1]);
-        if (this._pillNotifBox && this._pillNotifBox.visible)
-            zones.push(this._pillNotifBox.get_preferred_width(-1)[1]);
-        if (this._pillPrivBox && this._pillPrivBox.visible)
-            zones.push(this._pillPrivBox.get_preferred_width(-1)[1]);
-
-        let content = zones.reduce((a, b) => a + b, 0);
-        // One even gap between each pair of adjacent zones, plus a half-gap of
-        // breathing room inside each end (the space-evenly look also spaces the
-        // outer edges), plus the content box's 2*4px horizontal padding.
-        let gaps = (zones.length + 1) * NotchNux._ZONE_GAP;
-        const PADDING = 2 * 4;
-        let needed = content + gaps + PADDING;
-        return Math.max(floor, Math.ceil(needed));
+        // Preferred widths need a theme node, which needs the stage.
+        if (!this._pillClock?.get_stage()) return PILL_WIDTH;
+        let { left, right, center, spacing } = this._pillSides();
+        let side = Math.max(left, right);
+        let gap = side > 0 ? PILL_GAP : 0;
+        let padding = this._pill.get_theme_node().get_horizontal_padding();
+        return Math.ceil(center + 2 * (side + gap + spacing) + padding);
     }
 
     // Animate the collapsed pill to its current target width, keeping it centred
@@ -2579,16 +2755,13 @@ export const NotchNux = GObject.registerClass({
         springTo(this, { x: targetX, width }, { duration: 380, damping: 1 });
     }
 
-    // Distribute the zones evenly. With the pill sized by _pillWidth to hold all
-    // zones plus even gaps, we just clear any spacer reserve and let the two
-    // x_expand spacers flanking the clock split the surplus equally — the clock
-    // floats in the middle and every gap comes out uniform (space-evenly). No
-    // per-side reserve is needed anymore, which is what used to steal width from
-    // the battery/mic zone and clip the "%" + mic off the right edge.
     _balancePillClock() {
-        if (!this._pillClockLeftSpacer || !this._pillClockRightSpacer) return;
-        this._pillClockLeftSpacer.set_width(0);
-        this._pillClockRightSpacer.set_width(0);
+        if (!this._pillClock?.get_stage()) return;
+        let { left, right } = this._pillSides();
+        let side = Math.max(left, right);
+        let gap = side > 0 ? PILL_GAP : 0;
+        this._pillClockLeftSpacer.set_width(side - left + gap);
+        this._pillClockRightSpacer.set_width(side - right + gap);
     }
 
     // Marquee: if the title overflows its clip, scroll it left in a seamless
@@ -2599,7 +2772,7 @@ export const NotchNux = GObject.registerClass({
     _startPillMarquee() {
         this._stopPillMarquee();
         // Feature off: leave the (clipped) title static, no scrolling.
-        if (!this._config.isFeatureEnabled('pillMarquee'))
+        if (!this._config.isFeatureEnabled('pillMarquee') || !this._pillTitleClip.visible)
             return;
         this._marqueeTries = 0;
         // Gap (px) between the end of one copy and the start of the next.
@@ -2643,7 +2816,7 @@ export const NotchNux = GObject.registerClass({
                     duration: Math.max(3000, cycle * 45),
                     mode: Clutter.AnimationMode.LINEAR,
                     onComplete: () => {
-                        if (!this._pillMusicBox.visible) return;
+                        if (!this._pillTitleClip.visible) return;
                         step();   // immediate, no pause → continuous scroll
                     } });
             };
@@ -2665,172 +2838,152 @@ export const NotchNux = GObject.registerClass({
     // ============================================================
     // Tab: Media
     // ============================================================
-    // Music: one tab, two views. "Player" is the vinyl + volume knob; the
-    // lyrics button in the transport swaps them for a cover tile and synced
-    // lyrics (Apple Music's layout). The title, transport and timeline are
-    // the same actors in both views, so switching never rebuilds the tab.
+    // Music: cover, then title, seek row and transport. The lyrics button adds
+    // the synced lyrics as a column on the right and widens the island. Both
+    // views share every actor, so switching never rebuilds the tab.
     _renderMediaTab() {
-        let panel = new St.BoxLayout({ style_class: 'notchnux-panel nook-music', orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_expand: true });
+        let panel = new St.BoxLayout({ style_class: 'notchnux-panel nn-music', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
         let info = this._mpris.getActiveTrackInfo();
 
-        let body = new St.BoxLayout({ style_class: 'nook-media-body', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+        // --- Cover, or the spinning record when that feature is on ---
+        let side = 128;
+        let art = new St.Widget({ layout_manager: new Clutter.BinLayout(), width: side, height: side,
+            y_align: Clutter.ActorAlign.CENTER });
+        let vinyl = null, cover;
+        if (this._config.isFeatureEnabled('vinylPlayer')) {
+            vinyl = new Vinyl(side);
+            this._vinyl = vinyl;
+            art.add_child(vinyl);
+            cover = new AlbumArtDisc(52);
+            let frame = new St.Bin({ style_class: 'nook-vinyl-art-frame',
+                x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
+            frame.set_child(cover);
+            art.add_child(frame);
+        } else {
+            art.add_style_class_name('nook-cover');
+            art.add_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 34,
+                style_class: 'nook-cover-placeholder', x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER }));
+            cover = new AlbumArtDisc(side);
+            cover.add_style_class_name('nook-cover-art');
+            art.add_child(cover);
+        }
+        panel.add_child(art);
 
-        // --- Player view: spinning vinyl (Cairo) with the art pressed in ---
-        let vinyl = new Vinyl(140);
-        this._vinyl = vinyl;
-        let vinylWrap = new St.Bin({ y_align: Clutter.ActorAlign.CENTER });
-        let vinylStack = new St.Widget({ layout_manager: new Clutter.BinLayout(), width: 140, height: 140 });
-        vinylStack.add_child(vinyl);
-        let artDisc = new AlbumArtDisc(52);
-        artDisc.x_align = Clutter.ActorAlign.CENTER;
-        artDisc.y_align = Clutter.ActorAlign.CENTER;
-        let artFrame = new St.Bin({
-            style_class: 'nook-vinyl-art-frame',
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        artFrame.set_child(artDisc);
-        vinylStack.add_child(artFrame);
-        vinylWrap.set_child(vinylStack);
-        body.add_child(vinylWrap);
-
-        // --- Lyrics view: a square cover tile (placeholder note underneath) ---
-        let coverWrap = new St.Widget({ style_class: 'nook-cover', layout_manager: new Clutter.BinLayout(),
-            width: 92, height: 92, y_align: Clutter.ActorAlign.START, visible: false });
-        coverWrap.add_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 30,
-            style_class: 'nook-cover-placeholder', x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER }));
-        let cover = new AlbumArtDisc(92);
-        cover.add_style_class_name('nook-cover-art');
-        coverWrap.add_child(cover);
-        body.add_child(coverWrap);
-
-        // --- Info + transport (shared by both views) ---
-        let mid = new St.BoxLayout({ style_class: 'nook-media-mid', orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
-        let eyebrow = new St.BoxLayout({ style_class: 'nook-eyebrow-row', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        let eyebrowLabel = new St.Label({ style_class: 'nook-eyebrow', y_align: Clutter.ActorAlign.CENTER });
-        eyebrowLabel.set_style(`color: ${accentHex()};`);
-        eyebrowLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-        eyebrow.add_child(eyebrowLabel);
-        let eq = new EqBars();
-        this._eq = eq;
-        eyebrow.add_child(eq);
-        eyebrow.add_child(new St.Widget({ x_expand: true }));
-        let lyricsBadge = new St.Label({ style_class: 'nn-lyrics-badge', y_align: Clutter.ActorAlign.CENTER, visible: false });
-        lyricsBadge.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-        eyebrow.add_child(lyricsBadge);
-        mid.add_child(eyebrow);
-
+        // --- Title, seek row, transport ---
+        let mid = new St.BoxLayout({ style_class: 'nn-music-mid', orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+        let head = new St.BoxLayout({ x_expand: true });
+        let titles = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true });
         let titleLabel = new St.Label({ style_class: 'nook-track-title' });
         titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         let artistLabel = new St.Label({ style_class: 'nook-track-artist' });
         artistLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        mid.add_child(titleLabel);
-        mid.add_child(artistLabel);
+        titles.add_child(titleLabel);
+        titles.add_child(artistLabel);
+        head.add_child(titles);
+        let eq = new EqBars();
+        eq.y_align = Clutter.ActorAlign.CENTER;
+        this._eq = eq;
+        head.add_child(eq);
+        mid.add_child(head);
+        mid.add_child(this._buildMediaTimeline());
 
-        // Transport controls. Each returns { btn, icon } so updates can retint
-        // and re-enable them in place.
-        let controls = new St.BoxLayout({ style_class: 'nook-transport', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        let mkBtn = (cb, primary = false, parent = controls) => {
+        let controls = new St.BoxLayout({ style_class: 'nook-transport', x_expand: true });
+        // Each returns { btn, icon } so updates can retint it in place.
+        let mkBtn = (name, iconName, cb, primary = false) => {
             let btn = new St.Button({ style_class: primary ? 'nook-transport-btn nook-transport-primary' : 'nook-transport-btn',
-                can_focus: true });
-            // The CSS paints the primary (play/pause) button a fixed blue; follow
-            // the user's accent instead.
-            if (primary) {
-                let rgb = accentRgbStr();
-                btn.set_style(`background-color: rgba(${rgb}, 1);`);
-            }
-            let icon = new St.Icon({ icon_size: primary ? 18 : 16, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
+                can_focus: true, accessible_name: name, y_align: Clutter.ActorAlign.CENTER });
+            let icon = new St.Icon({ icon_name: iconName, icon_size: primary ? 22 : 16,
+                x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
             btn.set_child(icon);
             btn.connect('clicked', cb);
-            addPressFeedback(btn, primary ? 0.9 : 0.86);
-            parent.add_child(btn);
+            addPressFeedback(btn, 0.84);
+            controls.add_child(btn);
             return { btn, icon };
         };
-        let prev = mkBtn(() => this._mpris.previous());
-        prev.icon.icon_name = 'media-skip-backward-symbolic';
-        let play = mkBtn(() => this._mpris.playPause(), true);
-        let next = mkBtn(() => this._mpris.next());
-        next.icon.icon_name = 'media-skip-forward-symbolic';
-        let shuffle = mkBtn(() => this._mpris.toggleShuffle());
-        shuffle.icon.icon_name = 'media-playlist-shuffle-symbolic';
-        let loop = mkBtn(() => this._mpris.cycleLoop());
+        let shuffle = mkBtn('Shuffle', 'media-playlist-shuffle-symbolic', () => this._mpris.toggleShuffle());
+        let prev = mkBtn('Previous', 'media-skip-backward-symbolic', () => this._mpris.previous());
+        let play = mkBtn('Play or pause', 'media-playback-start-symbolic', () => this._mpris.playPause(), true);
+        let next = mkBtn('Next', 'media-skip-forward-symbolic', () => this._mpris.next());
+        let loop = mkBtn('Repeat', 'media-playlist-repeat-symbolic', () => this._mpris.cycleLoop());
         controls.add_child(new St.Widget({ x_expand: true }));
-        let lyricsBtn = mkBtn(() => this._setMusicLyrics(!this._mediaUi?.lyricsOn));
-        lyricsBtn.icon.icon_name = 'media-view-subtitles-symbolic';
-        lyricsBtn.btn.accessible_name = 'Lyrics';
+        let volume = this._buildMusicVolume();
+        controls.add_child(volume.box);
+        let lyricsBtn = mkBtn('Lyrics', 'media-view-subtitles-symbolic', () => this._setMusicLyrics(!this._mediaUi?.lyricsOn));
         this._attachTrayTooltip?.(lyricsBtn.btn, 'Lyrics');
         mid.add_child(controls);
-        body.add_child(mid);
+        panel.add_child(mid);
 
-        // --- Player view: volume knob (Cairo, scroll to change) ---
-        let knobCol = new St.BoxLayout({ style_class: 'nook-knob-col', orientation: Clutter.Orientation.VERTICAL, y_align: Clutter.ActorAlign.CENTER });
-        let knob = new Knob(74);
-        knob.setValue(this._system.volume / 100);
-        let knobBtn = new St.Button({ style_class: 'nook-knob-btn', reactive: true, can_focus: false });
-        knobBtn.set_child(knob);
-        let knobOverlay = new St.Bin({ style_class: 'nook-knob-value', x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
-        let knobValue = new St.Label({ text: String(this._system.volume), style_class: 'nook-knob-num' });
-        knobOverlay.set_child(knobValue);
-        this._knobValue = knobValue;
-        // Scroll over the knob nudges the volume ±4%. The knob repaints right
-        // away; the mixer's notify then lands in _onVolumeChanged, which only
-        // touches these two actors.
-        knobBtn.connect('scroll-event', (a, e) => {
-            let dir = e.get_scroll_direction();
-            let delta = 0;
-            if (dir === Clutter.ScrollDirection.UP) delta = 4;
-            else if (dir === Clutter.ScrollDirection.DOWN) delta = -4;
-            else if (dir === Clutter.ScrollDirection.SMOOTH) {
-                let [, dy] = e.get_scroll_delta();
-                delta = Math.round(-dy * 4);
-            }
-            if (delta) {
-                let v = Math.max(0, Math.min(100, this._system.volume + delta));
-                this._system.setVolume(v);
-                knob.setValue(v / 100);
-                knobValue.set_text(String(v));
-            }
-            return Clutter.EVENT_STOP;
-        });
-        let knobStack = new St.Widget({ layout_manager: new Clutter.BinLayout() });
-        knobStack.add_child(knobBtn);
-        knobStack.add_child(knobOverlay);
-        knobCol.add_child(knobStack);
-        let scrollHint = new St.BoxLayout({ style_class: 'nook-scroll-hint', x_align: Clutter.ActorAlign.CENTER });
-        scrollHint.add_child(new St.Icon({ icon_name: 'input-mouse-symbolic', icon_size: 11, y_align: Clutter.ActorAlign.CENTER }));
-        scrollHint.add_child(new St.Label({ text: 'SCROLL', y_align: Clutter.ActorAlign.CENTER }));
-        knobCol.add_child(scrollHint);
-        body.add_child(knobCol);
-
-        panel.add_child(body);
-
-        // --- Lyrics view: the synced-lyrics window ---
+        // --- Lyrics column ---
+        let lyricsBadge = new St.Label({ style_class: 'nn-lyrics-badge', x_align: Clutter.ActorAlign.START, visible: false });
+        lyricsBadge.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
         let lyrics = this._buildLyricsBlock(lyricsBadge);
         lyrics.visible = false;
         panel.add_child(lyrics);
 
-        // --- Timeline scrubber. In the player view it's indented to line up
-        // with the title: 156 = 140 (vinyl) + 20 (body spacing) − 4 (padding).
-        let timelineRow = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        let timelineIndent = new St.Widget({ width: 156 });
-        timelineRow.add_child(timelineIndent);
-        let timeline = this._buildMediaTimeline();
-        timeline.x_expand = true;
-        timelineRow.add_child(timeline);
-        panel.add_child(timelineRow);
-
         this._mount(panel);
 
         this._mediaUi = {
-            vinyl, eq, artDisc, cover, artUrl: null,
-            eyebrow: eyebrowLabel, title: titleLabel, artist: artistLabel,
-            prev, play, next, shuffle, loop, lyricsBtn, knob, knobValue,
-            vinylWrap, coverWrap, knobCol, lyrics, lyricsBadge, timelineIndent,
-            lyricsOn: false, lyricsKey: undefined,
+            vinyl, eq, cover, artUrl: null, art,
+            title: titleLabel, artist: artistLabel,
+            prev, play, next, shuffle, loop, lyricsBtn, volume,
+            lyrics, lyricsBadge, lyricsOn: false, lyricsKey: undefined,
         };
         lyricsBtn.btn.visible = false;
         this._applyMusicView(this._config.musicLyrics, false);
         this._updateMediaTab(info);
+        this._tintMediaTab();
+    }
+
+    // Speaker button (mutes) and a slider: drag, scroll or arrow keys.
+    _buildMusicVolume() {
+        let box = new St.BoxLayout({ style_class: 'nn-music-volume', y_align: Clutter.ActorAlign.CENTER });
+        let icon = new St.Icon({ icon_size: 14 });
+        let btn = new St.Button({ style_class: 'nn-music-volume-btn', can_focus: true, accessible_name: 'Mute',
+            y_align: Clutter.ActorAlign.CENTER });
+        btn.set_child(icon);
+        let before = 40;
+        btn.connect('clicked', () => {
+            let v = this._system.volume;
+            if (v > 0)
+                before = v;
+            this._system.setVolume(v > 0 ? 0 : before);
+        });
+        box.add_child(btn);
+        let slider = new Slider.Slider(0);
+        slider.add_style_class_name('nn-music-slider');
+        slider.y_align = Clutter.ActorAlign.CENTER;
+        slider.accessible_name = 'Volume';
+        box.add_child(slider);
+        let syncing = false, dragging = false;
+        slider.connect('drag-begin', () => { dragging = true; });
+        slider.connect('drag-end', () => { dragging = false; });
+        let paint = v => {
+            icon.icon_name = v <= 0 ? 'audio-volume-muted-symbolic' : v < 34 ? 'audio-volume-low-symbolic'
+                : v < 67 ? 'audio-volume-medium-symbolic' : 'audio-volume-high-symbolic';
+        };
+        slider.connect('notify::value', () => {
+            if (syncing)
+                return;
+            let v = Math.round(slider.value * 100);
+            paint(v);
+            this._system.setVolume(v);
+        });
+        let set = v => {
+            if (dragging)
+                return;
+            syncing = true;
+            slider.value = Math.max(0, Math.min(1, v / 100));
+            syncing = false;
+            paint(v);
+        };
+        return { box, set };
+    }
+
+    // Seek bar and bars take the cover's colour, or the accent without one.
+    _tintMediaTab() {
+        this._mediaUi?.eq.setColor(this._musicTint);
+        this._timelineFill?.set_style(`background-color: ${this._musicTint ?? accentHex()};`);
     }
 
     // Switch the Music tab between the player and lyrics views, remembering
@@ -2848,51 +3001,45 @@ export const NotchNux = GObject.registerClass({
     _applyMusicView(on, animate) {
         let ui = this._mediaUi;
         ui.lyricsOn = on;
-        ui.vinylWrap.visible = !on;
-        ui.knobCol.visible = !on;
-        ui.coverWrap.visible = on;
         ui.lyrics.visible = on;
-        ui.timelineIndent.visible = !on;
-        if (!on)
-            ui.lyricsBadge.visible = false;
-        ui.lyricsBtn.icon.set_style(on ? `color: ${accentHex()};` : null);
-        ui.lyricsBtn.btn.set_style(on ? `background-color: rgba(${accentRgbStr()}, 0.16);` : null);
-        if (on) ui.vinyl.stopSpin();
+        // The lyrics column takes the room the volume and mode buttons had.
+        ui.volume.box.visible = !on;
+        ui.shuffle.btn.visible = !on;
+        ui.loop.btn.visible = !on;
+        if (on)
+            ui.lyricsBtn.btn.add_style_class_name('nn-on');
+        else
+            ui.lyricsBtn.btn.remove_style_class_name('nn-on');
         if (!animate || !St.Settings.get().enable_animations)
             return;
-        // New view arrives from slightly below and fades in; the outgoing one
-        // is simply hidden (the notch's own height spring carries the change).
-        for (let a of on ? [ui.coverWrap, ui.lyrics] : [ui.vinylWrap, ui.knobCol]) {
-            a.remove_all_transitions();
-            a.opacity = 0;
-            a.translation_y = 6;
-            a.ease({ opacity: 255, translation_y: 0, duration: 240, mode: Clutter.AnimationMode.EASE_OUT_CUBIC });
+        if (on) {
+            ui.lyrics.remove_all_transitions();
+            ui.lyrics.opacity = 0;
+            ui.lyrics.translation_x = 24;
+            ui.lyrics.ease({ opacity: 255, translation_x: 0, delay: 80, duration: 280, mode: Clutter.AnimationMode.EASE_OUT_CUBIC });
         }
         this._resizeToContent();
     }
 
-    // Re-stamp the Music tab from fresh track info without rebuilding it. The
-    // old code tore down the vinyl, knob, timeline and art on every MPRIS,
-    // volume, weather and calendar event — scrolling the volume knob destroyed
-    // the knob under the cursor on each tick.
+    // Re-stamp the Music tab from fresh track info without rebuilding it.
     _updateMediaTab(info) {
         let ui = this._mediaUi;
         if (!ui)
             return;
         this._mediaInfo = info;
         let playing = info.status === 'Playing';
-        ui.eyebrow.set_text(playing ? 'NOW PLAYING' : (info.hasMedia ? 'PAUSED' : 'NO MEDIA'));
+        ui.eq.visible = info.hasMedia;
         if (playing) {
-            if (!ui.lyricsOn) ui.vinyl.startSpin();
+            ui.vinyl?.startSpin();
             ui.eq.start();
         } else {
-            ui.vinyl.stopSpin();
+            ui.vinyl?.stopSpin();
             ui.eq.stop();
         }
 
         // Coerce defensively: an un-unwrapped GLib.Variant would throw in set_text.
         ui.title.set_text(String(info.hasMedia ? info.title : 'Nothing playing'));
-        ui.artist.set_text(String(info.hasMedia ? info.artist : 'Start something in your player'));
+        ui.artist.set_text(String(info.hasMedia ? info.artist : 'Play a song in any app and it shows here'));
 
         ui.play.icon.icon_name = playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
         ui.play.btn.reactive = info.hasMedia && info.canPlay !== false;
@@ -2906,14 +3053,11 @@ export const NotchNux = GObject.registerClass({
         ui.loop.icon.icon_name = info.loopStatus === 'Track'
             ? 'media-playlist-repeat-song-symbolic' : 'media-playlist-repeat-symbolic';
         ui.loop.icon.set_style(lit(info.hasLoop && info.loopStatus !== 'None'));
-        ui.knob.setValue(this._system.volume / 100);
-        ui.knobValue.set_text(String(this._system.volume));
+        ui.volume.set(this._system.volume);
 
         if (info.albumArt !== ui.artUrl) {
             ui.artUrl = info.albumArt;
-            ui.artDisc.setArtPath(null);
             ui.cover.setArtPath(null);
-            this._loadAlbumArt(info.albumArt, ui.artDisc);
             this._loadAlbumArt(info.albumArt, ui.cover);
         }
         this._syncTimeline(info);
@@ -2924,16 +3068,15 @@ export const NotchNux = GObject.registerClass({
             this._lyricsUi?.onTrack(info);
     }
 
-    // Full-width playback timeline placed below the media body. Shows elapsed /
-    // total time with an accent-filled progress bar, and seeks on scroll. Built
-    // empty; _syncTimeline() fills it from the current track.
+    // One row: elapsed, the seek bar, time left. Click or drag to seek, scroll
+    // for 5 s steps. Built empty; _syncTimeline() fills it.
     _buildMediaTimeline() {
         this._timelineKey = null;
         this._timelinePosUs = 0;
         this._timelineLenUs = 0;
         this._timelineTrackId = null;
 
-        let wrap = new St.BoxLayout({ style_class: 'nook-timeline', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
+        let wrap = new St.BoxLayout({ style_class: 'nook-timeline', x_expand: true });
 
         // The track is a reactive button so it captures scroll events across the
         // whole width. The accent fill spans the whole base and shows progress
@@ -2957,16 +3100,30 @@ export const NotchNux = GObject.registerClass({
         this._timelineBase = base;
         this._timelineTrack = trackBtn;
 
-        let labels = new St.BoxLayout({ style_class: 'nook-timeline-labels', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        let elapsed = new St.Label({ text: '0:00', style_class: 'nook-timeline-elapsed' });
-        let total = new St.Label({ text: '--:--', style_class: 'nook-timeline-total', x_align: Clutter.ActorAlign.END, x_expand: true });
-        labels.add_child(elapsed);
-        labels.add_child(total);
+        let elapsed = new St.Label({ text: '0:00', style_class: 'nook-timeline-elapsed', y_align: Clutter.ActorAlign.CENTER });
+        let total = new St.Label({ text: '--:--', style_class: 'nook-timeline-total', y_align: Clutter.ActorAlign.CENTER });
         this._timelineElapsed = elapsed;
         this._timelineTotal = total;
 
+        wrap.add_child(elapsed);
         wrap.add_child(trackBtn);
-        wrap.add_child(labels);
+        wrap.add_child(total);
+
+        // The bar thickens under the pointer, and a press seeks to that spot.
+        base.set_pivot_point(0.5, 0.5);
+        trackBtn.connect('notify::hover', () => base.ease({
+            scale_y: trackBtn.hover ? 1.8 : 1, duration: 160, mode: Clutter.AnimationMode.EASE_OUT_CUBIC }));
+        trackBtn._nnPress = true;   // no press dip on a bar
+        let seekTo = event => {
+            let [ok, x] = base.transform_stage_point(...event.get_coords());
+            if (ok && base.width > 0)
+                this._scrubTimeline(this._timelineLenUs * Math.max(0, Math.min(1, x / base.width)) - this._timelinePosUs);
+        };
+        trackBtn.connect('button-press-event', (a, e) => {
+            if (e.get_button() === 1 && this._timelineLenUs > 0)
+                seekTo(e);
+            return Clutter.EVENT_PROPAGATE;
+        });
 
         // Scroll to scrub: one notch = ±5s, throttled so a spin doesn't spam
         // D-Bus. Only meaningful when we know the track length and can seek.
@@ -3008,7 +3165,6 @@ export const NotchNux = GObject.registerClass({
         }
         this._timelineLenUs = Number(info.length) || 0;
         this._timelineTrackId = info.trackId ?? null;
-        this._timelineTotal.set_text(this._timelineLenUs > 0 ? this._fmtTime(this._timelineLenUs) : '--:--');
         this._timelineTrack.reactive = !!info.hasMedia;
         if (info.hasMedia) {
             this._mpris.getPositionAsync(pos => {
@@ -3056,6 +3212,7 @@ export const NotchNux = GObject.registerClass({
                 fill.scale_x = frac;
         }
         this._timelineElapsed?.set_text(this._fmtTime(this._timelinePosUs));
+        this._timelineTotal?.set_text(len > 0 ? `\u2212${this._fmtTime(Math.max(0, len - this._timelinePosUs))}` : '--:--');
     }
 
     _startTimelineTick() {
@@ -4238,29 +4395,10 @@ export const NotchNux = GObject.registerClass({
         selected.setHours(0, 0, 0, 0);
         this._requestCalendarServerRange(45, false);
 
-        let summary = new St.BoxLayout({ style_class: 'nook-calendar-summary', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        let iconBox = new St.Bin({ style_class: 'nook-calendar-summary-icon', y_align: Clutter.ActorAlign.CENTER });
-        let accRgb = accentRgbStr();
-        iconBox.set_style(`background-color: rgba(${accRgb}, 0.18); border: 1px solid rgba(${accRgb}, 0.28);`);
-        iconBox.set_child(new St.Icon({ icon_name: 'x-office-calendar-symbolic', icon_size: 24 }));
-        summary.add_child(iconBox);
-
-        let text = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
-        this._calSummaryDay = new St.Label({
-            text: fmt(selected, { weekday: 'long' }),
-            style_class: 'nook-calendar-summary-day'
-        });
-        text.add_child(this._calSummaryDay);
-        this._calSummaryDate = new St.Label({
-            text: fmt(selected, { month: 'long', day: 'numeric', year: 'numeric' }),
-            style_class: 'nook-calendar-summary-date'
-        });
-        text.add_child(this._calSummaryDate);
-        summary.add_child(text);
-
-        panel.add_child(summary);
-        this._calDateStrip = this._buildDateStrip(selected);
-        panel.add_child(this._calDateStrip);
+        panel.orientation = Clutter.Orientation.HORIZONTAL;
+        this._calMonth = this._buildMonthGrid();
+        panel.add_child(this._calMonth.actor);
+        this._calMonth.show(selected);
         // Keep the panel + agenda so a date scroll can rebuild ONLY the agenda
         // (see _refreshCalendarAgenda) instead of tearing down the whole tab.
         this._calPanel = panel;
@@ -4316,6 +4454,17 @@ export const NotchNux = GObject.registerClass({
             case 'pillBatteryPercent':
                 this._updateClock();
                 break;
+            case 'pillDate':
+                this._updateClock();
+                this._syncPillWidth();
+                break;
+            case 'pillSongTitle':
+                this._refreshLive();
+                break;
+            case 'vinylPlayer':
+                if (this._invalidateTab('media'))
+                    this._renderActiveTab();
+                break;
             case 'showPrivacy':
                 this._system.setPrivacyPolling(on);
                 this._updatePrivacyIndicators();
@@ -4341,6 +4490,22 @@ export const NotchNux = GObject.registerClass({
                 break;
             case 'topScroll':
                 this._applyTopScroll();
+                break;
+            case 'phoneCalls':
+                this._onPhoneFeatureToggled(on);
+                break;
+            case 'aiUsage':
+                this._onUsageFeatureToggled(on);
+                break;
+            case 'appUsage':
+                this._syncAppUsage();
+                if (this._invalidateTab('apps'))
+                    this._renderActiveTab();
+                break;
+            case 'clipboardHistory':
+                this._syncClipboardWatch();
+                if (this._invalidateTab('shelf'))
+                    this._renderActiveTab();
                 break;
             default:
                 this._onLedgeFeatureToggled(id, on);
@@ -4487,105 +4652,109 @@ export const NotchNux = GObject.registerClass({
         return out;
     }
 
-    _buildDateStrip(selected) {
-        let strip = new St.Button({
-            style_class: 'nook-date-strip',
-            x_expand: true,
-            reactive: true,
-            can_focus: true
-        });
-        let row = new St.BoxLayout({
-            style_class: 'nook-date-strip-row',
-            orientation: Clutter.Orientation.HORIZONTAL,
-            x_align: Clutter.ActorAlign.CENTER
-        });
-        strip.set_child(row);
-        // Keep the row so a scroll can repopulate it in place (no tab rebuild).
-        this._calDateStripRow = row;
-        this._populateDateStripRow(row, selected);
+    // Month name with arrows over a 6x7 grid of days. The 42 day buttons are
+    // built once and re-stamped, so paging months creates no actors.
+    _buildMonthGrid() {
+        let actor = new St.BoxLayout({ style_class: 'nn-month', orientation: Clutter.Orientation.VERTICAL,
+            reactive: true, y_align: Clutter.ActorAlign.START });
+        let head = new St.BoxLayout({ style_class: 'nn-month-head', x_expand: true });
+        let name = new St.Button({ style_class: 'nn-month-name', can_focus: true, y_align: Clutter.ActorAlign.CENTER,
+            accessible_name: 'Go to today' });
+        name.connect('clicked', () => this._selectCalendarDate(new Date()));
+        head.add_child(name);
+        head.add_child(new St.Widget({ x_expand: true }));
+        for (let [icon, delta, label] of [['go-previous-symbolic', -1, 'Previous month'], ['go-next-symbolic', 1, 'Next month']]) {
+            let b = new St.Button({ style_class: 'nn-month-arrow', can_focus: true, accessible_name: label });
+            b.set_child(new St.Icon({ icon_name: icon, icon_size: 12 }));
+            b.connect('clicked', () => this._pageCalendarMonth(delta));
+            head.add_child(b);
+        }
+        actor.add_child(head);
 
-        strip.connect('scroll-event', (actor, event) => this._onCalendarDateScroll(event));
-        return strip;
+        let first = Shell.util_get_week_start();
+        let week = new St.BoxLayout({ style_class: 'nn-month-row' });
+        for (let i = 0; i < 7; i++) {
+            // 7 January 2024 was a Sunday.
+            let day = new Date(2024, 0, 7 + (first + i) % 7);
+            week.add_child(new St.Label({ style_class: 'nn-month-weekday', text: fmt(day, { weekday: 'narrow' }) }));
+        }
+        actor.add_child(week);
+        let cells = [];
+        for (let r = 0; r < 6; r++) {
+            let row = new St.BoxLayout({ style_class: 'nn-month-row' });
+            for (let c = 0; c < 7; c++) {
+                let btn = new St.Button({ style_class: 'nn-day', can_focus: true });
+                let stack = new St.Widget({ layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true });
+                let number = new St.Label({ x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER,
+                    x_expand: true, y_expand: true });
+                let dot = new St.Widget({ style_class: 'nn-day-dot', x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.END, x_expand: true, y_expand: true });
+                stack.add_child(number);
+                stack.add_child(dot);
+                btn.set_child(stack);
+                let cell = { btn, number, dot, row, date: null };
+                btn.connect('clicked', () => this._selectCalendarDate(cell.date));
+                row.add_child(btn);
+                cells.push(cell);
+            }
+            actor.add_child(row);
+        }
+        actor.connect('scroll-event', (a, e) => this._onCalendarDateScroll(e));
+
+        let show = selected => {
+            let today = this._dayKey(new Date()), picked = this._dayKey(selected);
+            let busy = this._busyDays();
+            name.label = fmt(selected, { month: 'long', year: 'numeric' });
+            let start = new Date(selected.getFullYear(), selected.getMonth(), 1);
+            start.setDate(1 - (start.getDay() - first + 7) % 7);
+            cells.forEach((cell, i) => {
+                let date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+                cell.date = date;
+                let key = this._dayKey(date);
+                let cls = 'nn-day';
+                if (date.getMonth() !== selected.getMonth()) cls += ' nn-day-other';
+                if (key === picked) cls += ' nn-day-picked';
+                if (key === today) cls += ' nn-day-today';
+                cell.btn.set_style_class_name(cls);
+                cell.btn.set_style(key === today ? `background-color: ${accentHex()};` : null);
+                cell.btn.accessible_name = fmt(date, { weekday: 'long', month: 'long', day: 'numeric' });
+                cell.number.set_text(String(date.getDate()));
+                cell.dot.opacity = busy.has(key) ? 255 : 0;
+            });
+            // Drop a last week that belongs to the next month.
+            cells[35].row.visible = cells[35].date.getMonth() === selected.getMonth();
+        };
+        return { actor, show };
     }
 
-    // Show the seven day-pills centred on `selected`. The seven pill actors are
-    // built ONCE (cached on `row._pills`) and thereafter only have their text +
-    // style_class re-stamped — scrolling the strip used to `destroy_all_children`
-    // and reconstruct ~25 St actors per tick, which forced a full relayout on
-    // every notch and was the visible scroll lag. Reusing the actors makes a
-    // scroll a handful of cheap set_text / set_style_class_name calls instead.
-    _populateDateStripRow(row, selected) {
-        let today = this._startOfDay(new Date());
-        let start = new Date(selected);
-        start.setDate(start.getDate() - 3);
-
-        // First call: build the persistent pill actors and cache them.
-        if (!row._pills || row._pills.length !== 7) {
-            row.destroy_all_children();
-            row._pills = [];
-            for (let i = 0; i < 7; i++) {
-                let btn = new St.Button({ style_class: 'nook-date-pill', reactive: true, can_focus: true });
-                let col = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_align: Clutter.ActorAlign.CENTER });
-                let weekday = new St.Label({ style_class: 'nook-date-weekday', x_align: Clutter.ActorAlign.CENTER });
-                let number = new St.Label({ style_class: 'nook-date-number', x_align: Clutter.ActorAlign.CENTER });
-                let todayTag = new St.Label({ text: 'TODAY', style_class: 'nook-date-today', x_align: Clutter.ActorAlign.CENTER });
-                col.add_child(weekday);
-                col.add_child(number);
-                col.add_child(todayTag);
-                btn.set_child(col);
-                let pill = { btn, weekday, number, todayTag, date: null };
-                // Clicking a pill selects whatever date it currently shows.
-                btn.connect('clicked', () => {
-                    if (!pill.date) return;
-                    this._selectedCalendarDate = this._startOfDay(pill.date);
-                    this._requestCalendarServerRange(45, false);
-                    this._renderActiveTab();
-                });
-                row.add_child(btn);
-                row._pills.push(pill);
+    // Day keys that have at least one event.
+    _busyDays() {
+        let days = new Set();
+        for (let ev of this._calendarServerEvents.values()) {
+            let day = this._startOfDay(ev.start);
+            for (let i = 0; i < 31 && (i === 0 || day < ev.end); i++) {
+                days.add(this._dayKey(day));
+                day.setDate(day.getDate() + 1);
             }
         }
-
-        // Re-stamp all seven pills in place for `selected`.
-        for (let i = 0; i < 7; i++) {
-            let date = new Date(start);
-            date.setDate(start.getDate() + i);
-            let pill = row._pills[i];
-            pill.date = date;
-
-            let active = this._dayKey(date) === this._dayKey(selected);
-            let isToday = this._dayKey(date) === this._dayKey(today);
-            let distance = Math.abs(i - 3);
-            let classes = 'nook-date-pill';
-            if (active) classes += ' nook-date-pill-active';
-            if (isToday) classes += ' nook-date-pill-today';
-            if (distance === 1) classes += ' nook-date-pill-near';
-            else if (distance > 1) classes += ' nook-date-pill-far';
-            pill.btn.set_style_class_name(classes);
-
-            pill.weekday.set_text(fmt(date, { weekday: 'narrow' }).toUpperCase());
-            pill.number.set_text(String(date.getDate()));
-
-            // The CSS hardcodes today's colour to blue; override with the accent.
-            let todayColor = isToday ? `color: ${accentHex()};` : '';
-            pill.weekday.set_style(todayColor);
-            pill.number.set_style(todayColor);
-            pill.todayTag.set_style(todayColor);
-            // Only today's pill carries the "TODAY" caption.
-            pill.todayTag.visible = isToday;
-        }
+        return days;
     }
 
-    // Cheap in-place update of the strip + summary header to the currently
-    // selected date, for instant scroll feedback without the heavy tab rebuild.
-    _refreshCalendarStripSelection() {
-        let selected = this._selectedCalendarDate ?? new Date();
-        if (this._calDateStripRow)
-            this._populateDateStripRow(this._calDateStripRow, selected);
-        if (this._calSummaryDay)
-            this._calSummaryDay.set_text(fmt(selected, { weekday: 'long' }));
-        if (this._calSummaryDate)
-            this._calSummaryDate.set_text(fmt(selected, { month: 'long', day: 'numeric', year: 'numeric' }));
+    _selectCalendarDate(date) {
+        this._selectedCalendarDate = this._startOfDay(date);
+        this._requestCalendarServerRange(45, false);
+        this._calMonth?.show(this._selectedCalendarDate);
+        if (!this._refreshCalendarAgenda())
+            this._renderActiveTab();
+        else if (this.isExpanded && !this._isExpanding)
+            this._resizeToContent();
+    }
+
+    // Same day in another month, or its last day when that month is shorter.
+    _pageCalendarMonth(delta) {
+        let d = this._startOfDay(this._selectedCalendarDate ?? new Date());
+        let last = new Date(d.getFullYear(), d.getMonth() + delta + 1, 0).getDate();
+        this._selectCalendarDate(new Date(d.getFullYear(), d.getMonth() + delta, Math.min(d.getDate(), last)));
     }
 
     _onCalendarDateScroll(event) {
@@ -4621,18 +4790,13 @@ export const NotchNux = GObject.registerClass({
     }
 
     _moveSelectedCalendarDate(delta) {
-        // Update the selected date immediately AND update the lightweight bits of
-        // the UI (the date strip + summary header) in place, so the strip tracks
-        // the cursor with no perceptible lag. The expensive work — a full tab
-        // re-render plus a DBus calendar range request, which also reloads
-        // camera/glycin previews — is coalesced into one deferred flush so fast
-        // scrolling doesn't queue a rebuild per tick and stutter.
+        // The month grid follows every tick in place; the agenda and the
+        // calendar request wait until the scrolling settles (below).
         let date = this._startOfDay(this._selectedCalendarDate ?? new Date());
         date.setDate(date.getDate() + delta);
         this._selectedCalendarDate = date;
 
-        // Cheap in-place refresh of the visible strip/header for instant feedback.
-        this._refreshCalendarStripSelection();
+        this._calMonth?.show(date);
 
         // Debounce the expensive work (DBus event pull + agenda rebuild) until
         // the user actually settles on a date. The timer is reset on every tick,
@@ -4677,7 +4841,7 @@ export const NotchNux = GObject.registerClass({
         let header = new St.BoxLayout({ style_class: 'nook-calendar-header', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
         header.add_child(new St.Label({ text: title, style_class: 'nook-calendar-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER }));
         header.add_child(new St.Label({
-            text: fmt(selectedDate, { weekday: 'short', month: 'short', day: 'numeric' }),
+            text: fmt(selectedDate, { weekday: 'long', month: 'long', day: 'numeric' }),
             style_class: 'nook-calendar-date',
             y_align: Clutter.ActorAlign.CENTER }));
         outer.add_child(header);
@@ -4695,7 +4859,6 @@ export const NotchNux = GObject.registerClass({
             emptyIcon.set_style(`color: rgba(${accentRgbStr()}, 0.75);`);
             empty.add_child(emptyIcon);
             empty.add_child(new St.Label({ text: 'No events for this day', style_class: 'nook-calendar-empty-title', x_align: Clutter.ActorAlign.CENTER }));
-            empty.add_child(new St.Label({ text: 'Scroll the dates to check another day.', style_class: 'nook-calendar-empty-sub', x_align: Clutter.ActorAlign.CENTER }));
             list.add_child(empty);
         } else {
             let grouped = this._groupEventsByDay(events);
@@ -5063,8 +5226,11 @@ export const NotchNux = GObject.registerClass({
                 // and always for critical alerts (low battery, etc.), which
                 // must get the shell's own sticky banner.
                 let next = this._notificationQueue?.[0];
-                if (!self._shouldSuppressShellBanner() ||
-                    next?.urgency === MessageTray.Urgency.CRITICAL) {
+                // Phone calls from GSConnect get the notch's own call card
+                // (urgent, and shown even in Do Not Disturb, like a phone).
+                let phoneCall = self._isPhoneCallNotification(next);
+                if (!phoneCall && (!self._shouldSuppressShellBanner() ||
+                    next?.urgency === MessageTray.Urgency.CRITICAL)) {
                     return self._origShowNotification.apply(this, args);
                 }
                 // Suppress: the pill peek (driven by `notification-added`) is
@@ -5161,6 +5327,10 @@ export const NotchNux = GObject.registerClass({
     // title/body/icon and drive the banner.
     _onNotificationAdded(source, notification) {
         try {
+            // GSConnect call notifications drive the call card / call timer.
+            if (this._onPhoneNotification(source, notification)) return;
+            // A ringing phone's card keeps the banner until it is put away.
+            if (this._callPeek && !this._callPeek.dismissed && this._peekActive) return;
             if (!this._config.isFeatureEnabled('notifPeek')) return;
             // Respect the user's Do-Not-Disturb: if banners are off system-wide,
             // stay quiet too. (Settings object cached — one per shell session.)
@@ -5191,6 +5361,7 @@ export const NotchNux = GObject.registerClass({
         if (this._destroyed) return;
         if (!this._notifBanner) return;
 
+        this._resetCallLook();
         this._peekNotification = notification;
         this._notifPeekTitle.set_text(title);
         this._notifPeekBody.set_text(body);
@@ -5227,7 +5398,7 @@ export const NotchNux = GObject.registerClass({
         this._notifBanner.visible = true;
 
         let targetHeight = this._measurePeekHeight();
-        let targetX = monitor.x + Math.floor((monitor.width - PEEK_WIDTH) / 2);
+        let targetX = monitor.x + Math.floor((monitor.width - this._peekWidth()) / 2);
 
         this._surface.ease({
             scale_x: 1.0, scale_y: 1.0, duration: 200,
@@ -5240,22 +5411,28 @@ export const NotchNux = GObject.registerClass({
         this._notifBanner.ease({
             opacity: 255, translation_y: 0,
             delay: 60, duration: PEEK_ENTER_MS, mode: Clutter.AnimationMode.EASE_OUT_QUINT });
-        springTo(this, { x: targetX, y: monitor.y, width: PEEK_WIDTH, height: targetHeight },
-            { duration: 520, damping: 0.78 });
+        springTo(this, { x: targetX, y: monitor.y, width: this._peekWidth(), height: targetHeight },
+            { duration: this._pace(500), damping: 1 });
 
         this._armPeekDismissTimer();
+    }
+
+    // The call card sizes itself to the caller's name; everything else
+    // peeks at the fixed width.
+    _peekWidth() {
+        return this._callPeekWidth || PEEK_WIDTH;
     }
 
     // Natural height of the banner content at the peek width, floored to the
     // designed height so a one-line notification still reads as a card.
     _measurePeekHeight() {
-        let [, nat] = this._notifBanner.get_preferred_height(PEEK_WIDTH);
+        let [, nat] = this._notifBanner.get_preferred_height(this._peekWidth());
         // The pill now stays pinned above the banner, so the peek box must be
         // tall enough for both. Add the pill height plus its bottom margin (10px,
         // set on .notchnux-island-peek .notchnux-pill-content in the stylesheet).
         let pillH = 0;
         if (this._pill && this._pill.visible) {
-            let [, natPillH] = this._pill.get_preferred_height(PEEK_WIDTH);
+            let [, natPillH] = this._pill.get_preferred_height(this._peekWidth());
             pillH = Math.ceil(natPillH) + 10;
         }
         return Math.max(PEEK_HEIGHT, Math.ceil(nat) + pillH + 20);
@@ -5267,9 +5444,9 @@ export const NotchNux = GObject.registerClass({
         let monitor = Main.layoutManager.primaryMonitor;
         if (!monitor) return;
         let targetHeight = this._measurePeekHeight();
-        let targetX = monitor.x + Math.floor((monitor.width - PEEK_WIDTH) / 2);
-        springTo(this, { x: targetX, width: PEEK_WIDTH, height: targetHeight },
-            { duration: 360, damping: 0.9 });
+        let targetX = monitor.x + Math.floor((monitor.width - this._peekWidth()) / 2);
+        springTo(this, { x: targetX, width: this._peekWidth(), height: targetHeight },
+            { duration: 360, damping: 1 });
     }
 
     // Collapse the banner back to the pill. `immediate` skips the timer clear
@@ -5277,6 +5454,7 @@ export const NotchNux = GObject.registerClass({
     _hideNotificationPeek(immediate = false) {
         if (!this._peekActive) return;
         this._peekActive = false;
+        this._clearCallPeekState();
         // The shell expires transient notifications when their banner hides;
         // the peek replaced that banner, so do the same here.
         let shown = this._peekNotification;
@@ -5292,6 +5470,7 @@ export const NotchNux = GObject.registerClass({
             // expand() will run right after; hide the banner without a bounce.
             this._notifBanner.visible = false;
             this._notifBanner.opacity = 0;
+            this._resetCallLook();
             this._surface.remove_style_class_name('notchnux-island-peek');
             this._pill.visible = true;
             this._pill.opacity = 255;
@@ -5315,8 +5494,11 @@ export const NotchNux = GObject.registerClass({
         this._notifBanner.ease({
             opacity: 0, translation_y: -6, duration: 140, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onComplete: () => {
+                if (this._peekActive)
+                    return;
                 this._notifBanner.visible = false;
                 this._notifBanner.translation_y = 0;
+                this._resetCallLook();
                 this._surface.remove_style_class_name('notchnux-island-peek');
             } });
         springTo(this, this._restGeometry(), { duration: 400, damping: 1 });
@@ -5331,6 +5513,9 @@ export const NotchNux = GObject.registerClass({
 
     _armPeekDismissTimer() {
         this._clearPeekDismissTimer();
+        // The call card stays until the phone stops ringing or it is dismissed.
+        if (this._callCardShowing())
+            return;
         this._peekDismissId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PEEK_DISMISS_MS, () => {
             this._peekDismissId = 0;
             // Don't yank the banner out from under the pointer — reschedule.
@@ -5445,64 +5630,296 @@ export const NotchNux = GObject.registerClass({
     }
 
     // ============================================================
-    // Tab: Shelf — a temporary file holding area plus quick-share.
-    // Files live in ~/.local/share/notchnux/shelf and are wiped on shell
-    // restart (see the clearShelf() call in _init). Each file can be opened,
-    // revealed in Files, copied (as a real file via wl-copy, or its path as a
-    // fallback), or removed. A small notes box below offers quick-share text.
+    // Tab: Shelf — two views behind one segmented control:
+    //   Files     : a temporary holding area, drawn as a bookshelf — each file
+    //               stands face-out (thumbnail or icon) on a ledge; clicking
+    //               one selects it and the bar below offers Send / Copy /
+    //               Open / Reveal / Remove. Files live in
+    //               ~/.local/share/notchnux/shelf and are wiped once per login.
+    //   Clipboard : the opt-in clipboard history (see tabs/ledge.js).
     // ============================================================
     _renderShelfTab() {
+        let view = this._shelfView === 'clipboard' ? 'clipboard' : 'files';
         let panel = new St.BoxLayout({ style_class: 'notchnux-panel nook-shelf-panel', orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_expand: true });
-
         let files = this._shelf.getFiles();
 
-        // Header: "Shelf" + count badge · Add file · Clear.
         let header = new St.BoxLayout({ style_class: 'nook-shelf-header', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        let titleBox = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        titleBox.add_child(new St.Label({ text: 'Shelf', style_class: 'nook-shelf-title', y_align: Clutter.ActorAlign.CENTER }));
-        if (files.length > 0) {
-            let badge = new St.Bin({ style_class: 'nook-shelf-badge', y_align: Clutter.ActorAlign.CENTER });
-            badge.set_style(`background-color: ${accentHex()};`);
-            badge.set_child(new St.Label({ text: String(files.length) }));
-            titleBox.add_child(badge);
-        }
-        header.add_child(titleBox);
-
-        if (files.length > 0) {
-            let clearBtn = new St.Button({ style_class: 'nook-clear-btn', reactive: true, y_align: Clutter.ActorAlign.CENTER });
-            let clearRow = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL });
-            clearRow.add_child(new St.Icon({ icon_name: 'edit-clear-all-symbolic', icon_size: 13, y_align: Clutter.ActorAlign.CENTER }));
-            clearRow.add_child(new St.Label({ text: 'Clear', y_align: Clutter.ActorAlign.CENTER }));
-            clearBtn.set_child(clearRow);
-            clearBtn.connect('clicked', () => { this._shelf.clearShelf(); this._renderActiveTab(); });
-            header.add_child(clearBtn);
-        }
+        let seg = new St.BoxLayout({ style_class: 'nook-segmented nn-shelf-seg', y_align: Clutter.ActorAlign.CENTER });
+        const mkSeg = (id, text, count) => {
+            let b = new St.Button({ style_class: 'nook-segment', can_focus: true, reactive: true });
+            let row = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL });
+            row.add_child(new St.Label({ text, y_align: Clutter.ActorAlign.CENTER }));
+            let n = new St.Label({ text: count ? String(count) : '', style_class: 'nn-seg-count', y_align: Clutter.ActorAlign.CENTER });
+            n.visible = count > 0;
+            row.add_child(n);
+            b.set_child(row);
+            if (id === view)
+                b.add_style_class_name('nook-segment-active');
+            b.connect('clicked', () => {
+                if (this._shelfView === id || (id === 'files' && this._shelfView !== 'clipboard'))
+                    return;
+                this._shelfView = id;
+                this._shelfFadeIn = true;
+                this._renderActiveTab();
+            });
+            seg.add_child(b);
+            return n;
+        };
+        mkSeg('files', 'Files', files.length);
+        this._shelfClipCount = mkSeg('clipboard', 'Clipboard', this._clipboard?.items.length ?? 0);
+        header.add_child(seg);
+        header.add_child(new St.Widget({ x_expand: true }));
+        let tools = new St.BoxLayout({ style_class: 'nn-shelf-tools', orientation: Clutter.Orientation.HORIZONTAL, y_align: Clutter.ActorAlign.CENTER });
+        header.add_child(tools);
         panel.add_child(header);
 
+        let body = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, style_class: 'nn-shelf-body' });
+        panel.add_child(body);
+        if (view === 'clipboard')
+            this._buildShelfClipView(body, tools);
+        else
+            this._buildShelfFilesView(body, tools, files);
+
+        // Switching views fades the new one in (the shape resize does the rest).
+        if (this._shelfFadeIn && St.Settings.get().enable_animations) {
+            body.opacity = 0;
+            body.ease({ opacity: 255, duration: 200, mode: Clutter.AnimationMode.EASE_OUT_QUAD });
+        }
+        this._shelfFadeIn = false;
+        this._mount(panel);
+    }
+
+    _buildShelfFilesView(body, tools, files) {
         // Paired GSConnect devices: render from the last snapshot and refresh
         // it asynchronously, so a slow GSConnect never stalls the render. A
         // changed snapshot re-renders the tab once.
-        let devices = this._shareDevices;
+        let devices = this._shareDevices ?? [];
         this._refreshShareDevices();
 
-        if (files.length > 0) {
-            let scroll = new St.ScrollView({ style_class: 'nook-shelf-scroll', x_expand: true, y_expand: true });
-            scroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
-            let list = new St.BoxLayout({ style_class: 'nook-shelf-list', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
-            for (let f of files)
-                list.add_child(this._buildShelfRow(f, devices));
-            scroll.set_child(list);
-            panel.add_child(scroll);
+        if (files.length === 0) {
+            // Drop zone: the empty shelf's hero — click to browse, paste, or
+            // drag files onto the notch.
+            body.add_child(this._buildDropZone(true));
+            body.add_child(this._buildQuickShareBox(devices));
+            return;
         }
 
-        // Drop zone: always shown so it's a persistent target. Wayland won't
-        // deliver external file drops into our actors, so "drop" here means
-        // click-to-browse or paste a file copied in the file manager.
-        panel.add_child(this._buildDropZone(files.length === 0));
+        // The "Add" slot sits after the last book when that ledge has room;
+        // on a full ledge it moves to the header instead of opening a new one.
+        let addSlot = files.length % SHELF_COLS !== 0;
+        if (!addSlot)
+            tools.add_child(this._shelfToolBtn('list-add-symbolic', 'Add files', () => this._browseIntoShelf()));
+        tools.add_child(this._shelfToolBtn('edit-paste-symbolic', 'Paste a copied file', () => this._pasteIntoShelf()));
+        let clearBtn = new St.Button({ style_class: 'nook-chip nn-shelf-chip', label: 'Clear', can_focus: true, y_align: Clutter.ActorAlign.CENTER });
+        clearBtn.connect('clicked', () => {
+            this._shelf.clearShelf();
+            this._shelfSel = new Set();
+            this._renderActiveTab();
+        });
+        addPressFeedback(clearBtn);
+        tools.add_child(clearBtn);
 
-        panel.add_child(this._buildQuickShareBox(devices));
+        // The selection: any number of files, toggled by clicking them. Files
+        // that have gone (removed, shelf cleared) drop out of it.
+        let present = new Set(files.map(f => f.path));
+        this._shelfSel = new Set([...(this._shelfSel ?? [])].filter(p => present.has(p)));
 
-        this._mount(panel);
+        // The shelves: SHELF_COLS items per tier, each tier on its own ledge,
+        // with an "Add" slot after the last file.
+        let tiers = new St.BoxLayout({ style_class: 'nn-shelf-tiers', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
+        let tiles = new Map();
+        let slots = addSlot ? [...files, null] : files;
+        for (let i = 0; i < slots.length; i += SHELF_COLS) {
+            let tier = new St.BoxLayout({ style_class: 'nn-shelf-tier', orientation: Clutter.Orientation.VERTICAL, x_expand: true });
+            let row = new St.BoxLayout({ style_class: 'nn-shelf-row', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
+            for (let f of slots.slice(i, i + SHELF_COLS)) {
+                if (f) {
+                    let tile = this._buildShelfTile(f, () => select(f));
+                    tiles.set(f.path, tile);
+                    row.add_child(tile);
+                } else {
+                    row.add_child(this._buildShelfAddTile());
+                }
+            }
+            tier.add_child(row);
+            tier.add_child(new St.Widget({ style_class: 'nn-shelf-ledge', x_expand: true }));
+            tiers.add_child(tier);
+        }
+        // While a file is dragged over the notch the whole shelf lights up.
+        this._shelfDropZone = { zone: tiers, title: null };
+        tiers.connect('destroy', () => {
+            if (this._shelfDropZone?.zone === tiers)
+                this._shelfDropZone = null;
+        });
+        this._syncDropZoneState();
+        if (slots.length > SHELF_COLS * 2) {
+            let scroll = new St.ScrollView({ style_class: 'nook-shelf-scroll', x_expand: true, y_expand: true });
+            scroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
+            scroll.set_child(tiers);
+            body.add_child(scroll);
+        } else {
+            body.add_child(tiers);
+        }
+
+        // The bar under the shelves: what's selected and what you can do with
+        // it. One file gets every action; several get the ones that make
+        // sense for a batch (send, copy, remove).
+        let detail = new St.BoxLayout({ style_class: 'nn-shelf-detail', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
+        body.add_child(detail);
+        let selectAllChip = () => {
+            let all = this._shelfSel.size === files.length;
+            let chip = new St.Button({ style_class: 'nook-chip nn-shelf-chip', label: all ? 'Select none' : 'Select all',
+                can_focus: true, y_align: Clutter.ActorAlign.CENTER });
+            chip.connect('clicked', () => {
+                this._shelfSel = all ? new Set() : new Set(files.map(f => f.path));
+                sync();
+            });
+            addPressFeedback(chip);
+            return chip;
+        };
+        let fillDetail = () => {
+            detail.destroy_all_children();
+            let chosen = files.filter(f => this._shelfSel.has(f.path));
+            if (chosen.length === 0) {
+                detail.add_child(new St.Label({ text: files.length > 1 ? 'Select one or more files to send, copy or open'
+                    : 'Select the file to send, copy or open it',
+                style_class: 'nn-shelf-hint', x_expand: true, y_align: Clutter.ActorAlign.CENTER }));
+                let hint = this._shareHint(devices);
+                if (hint)
+                    detail.add_child(new St.Label({ text: hint, style_class: 'nook-share-devlabel', y_align: Clutter.ActorAlign.CENTER }));
+                if (files.length > 1)
+                    detail.add_child(selectAllChip());
+                return;
+            }
+            let meta = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+            let one = chosen.length === 1 ? chosen[0] : null;
+            let name = new St.Label({ text: one ? one.name : `${chosen.length} files selected`, style_class: 'nook-shelf-row-name' });
+            name.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+            meta.add_child(name);
+            let total = chosen.reduce((n, f) => n + (f.size || 0), 0);
+            meta.add_child(new St.Label({ text: one ? one.sizeStr : this._shelf.formatSize(total), style_class: 'nook-shelf-row-size' }));
+            detail.add_child(meta);
+            if (files.length > 1)
+                detail.add_child(selectAllChip());
+            detail.add_child(this._buildShelfActions(chosen, devices));
+        };
+        let sync = () => {
+            for (let [path, tile] of tiles)
+                tile._nnSetSelected(this._shelfSel.has(path));
+            fillDetail();
+            if (this.isExpanded && this._activeTab === 'shelf')
+                this._resizeToContent();
+        };
+        let select = f => {
+            if (this._shelfSel.has(f.path))
+                this._shelfSel.delete(f.path);
+            else
+                this._shelfSel.add(f.path);
+            sync();
+        };
+        for (let [path, tile] of tiles)
+            tile._nnSetSelected(this._shelfSel.has(path));
+        fillDetail();
+
+        let status = new St.Label({ text: '', style_class: 'nook-share-status', x_expand: true });
+        status.visible = false;
+        body.add_child(status);
+        this._shareStatus = status;
+    }
+
+    _shelfToolBtn(icon, name, onClick) {
+        let b = new St.Button({ style_class: 'nook-shelf-action', can_focus: true, reactive: true,
+            y_align: Clutter.ActorAlign.CENTER, accessible_name: name });
+        b.set_child(new St.Icon({ icon_name: icon, icon_size: 14 }));
+        b.connect('clicked', onClick);
+        addPressFeedback(b);
+        return b;
+    }
+
+    _pasteIntoShelf() {
+        this._shelf.pasteFilesFromClipboard(added => {
+            if (added === -1) { this._flashShareStatus('Install wl-clipboard to paste files'); return; }
+            if (added > 0 && this._activeTab === 'shelf') this._renderActiveTab();
+            else if (added === 0) this._flashShareStatus('No file on the clipboard');
+        });
+    }
+
+    // One book on the shelf: a face-out cover (an image's own thumbnail, else
+    // the file type's icon) with the name underneath. Hover lifts it a little
+    // off the ledge.
+    _buildShelfTile(f, onSelect) {
+        // x/y_expand pinned to false: the check badge below expands inside the
+        // cover, and Clutter would otherwise propagate that up and let the
+        // tile grow in its row (and keep growing after it is unselected).
+        let tile = new St.Button({ style_class: 'nn-shelf-tile', can_focus: true, reactive: true,
+            track_hover: true, accessible_name: f.name, x_expand: false, y_expand: false });
+        let col = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true });
+        let cover = new St.Widget({ style_class: 'nn-shelf-cover', layout_manager: new Clutter.BinLayout(),
+            x_align: Clutter.ActorAlign.CENTER, x_expand: false, y_expand: false });
+        let isImage = f.contentType.startsWith('image/') && f.size > 0 && f.size < SHELF_THUMB_MAX;
+        let icon = new St.Icon({ icon_size: isImage ? 52 : 36, style_class: isImage ? 'nn-shelf-thumb' : 'nn-shelf-icon',
+            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER });
+        if (isImage)
+            icon.gicon = new Gio.FileIcon({ file: Gio.File.new_for_path(f.path) });
+        else if (f.icon || f.gicon)
+            icon.gicon = f.icon ?? f.gicon;
+        else
+            icon.icon_name = 'text-x-generic';
+        cover.add_child(icon);
+        // Selected: a check in the cover's corner (the outline alone is easy
+        // to miss on a busy thumbnail).
+        let check = new St.Bin({ style_class: 'nn-shelf-check', visible: false,
+            x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.START });
+        check.set_child(new St.Icon({ icon_name: 'object-select-symbolic', icon_size: 10 }));
+        cover.add_child(check);
+        col.add_child(cover);
+        let name = new St.Label({ text: f.name, style_class: 'nn-shelf-tile-name', x_align: Clutter.ActorAlign.CENTER });
+        name.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+        col.add_child(name);
+        tile.set_child(col);
+        tile._nnSetSelected = on => {
+            check.visible = on;
+            check.set_style(on ? `background-color: ${accentHex()};` : null);
+            if (on) tile.add_style_class_name('nn-shelf-tile-selected');
+            else tile.remove_style_class_name('nn-shelf-tile-selected');
+        };
+        tile.connect('clicked', onSelect);
+        tile.connect('notify::hover', () => {
+            if (!St.Settings.get().enable_animations)
+                return;
+            cover.ease({ translation_y: tile.hover ? -3 : 0, duration: 160, mode: Clutter.AnimationMode.EASE_OUT_QUAD });
+        });
+        return tile;
+    }
+
+    // The empty slot after the last book: click to browse for files.
+    _buildShelfAddTile() {
+        let tile = new St.Button({ style_class: 'nn-shelf-tile nn-shelf-add', can_focus: true, reactive: true,
+            accessible_name: 'Add files' });
+        let col = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true });
+        let cover = new St.Bin({ style_class: 'nn-shelf-cover nn-shelf-add-cover', x_align: Clutter.ActorAlign.CENTER });
+        cover.set_child(new St.Icon({ icon_name: 'list-add-symbolic', icon_size: 18,
+            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER }));
+        col.add_child(cover);
+        col.add_child(new St.Label({ text: 'Add', style_class: 'nn-shelf-tile-name', x_align: Clutter.ActorAlign.CENTER }));
+        tile.set_child(col);
+        tile.connect('clicked', () => this._browseIntoShelf());
+        return tile;
+    }
+
+    _browseIntoShelf() {
+        this._shelf.pickFilesIntoShelf(added => {
+            if (added > 0 && this._activeTab === 'shelf')
+                this._renderActiveTab();
+        });
+    }
+
+    _shareHint(devices) {
+        if (devices.length === 1)
+            return `Quick share · ${devices[0].name}`;
+        if (devices.length > 1)
+            return `Quick share · ${devices.length} devices`;
+        return '';
     }
 
     _refreshShareDevices() {
@@ -5538,7 +5955,7 @@ export const NotchNux = GObject.registerClass({
         inner.add_child(title);
         inner.add_child(new St.Label({ text: 'Drag from Files · click to browse · or paste',
             style_class: 'nook-shelf-drop-sub', x_align: Clutter.ActorAlign.CENTER }));
-        this._shelfDropZone = { zone, title };
+        this._shelfDropZone = { zone, title, idle: 'Drop files here', over: 'Release to add' };
         zone.connect('destroy', () => {
             if (this._shelfDropZone?.zone === zone)
                 this._shelfDropZone = null;
@@ -5554,23 +5971,14 @@ export const NotchNux = GObject.registerClass({
         pasteBtn.set_child(pasteRow);
         pasteBtn.set_style(`color: ${accentHex()};`);
         pasteBtn.connect('clicked', () => {
-            this._shelf.pasteFilesFromClipboard((added) => {
-                if (added === -1) { this._flashShareStatus('Install wl-clipboard to paste files'); return; }
-                if (added > 0 && this._activeTab === 'shelf') this._renderActiveTab();
-                else if (added === 0) this._flashShareStatus('No file on the clipboard');
-            });
+            this._pasteIntoShelf();
             return Clutter.EVENT_STOP;
         });
         inner.add_child(pasteBtn);
 
         zone.set_child(inner);
         this._syncDropZoneState();
-        zone.connect('clicked', () => {
-            this._shelf.pickFilesIntoShelf((added) => {
-                if (added > 0 && this._activeTab === 'shelf')
-                    this._renderActiveTab();
-            });
-        });
+        zone.connect('clicked', () => this._browseIntoShelf());
         return zone;
     }
 
@@ -5610,6 +6018,11 @@ export const NotchNux = GObject.registerClass({
         this._dropHold = true;
         this._dropUi = { armed: true, over: false };
         this._clearHoverTimers();
+        if (this._shelfView === 'clipboard') {
+            this._shelfView = 'files';
+            if (this._invalidateTab('shelf'))
+                this._renderActiveTab();
+        }
         if (this._activeTab !== 'shelf')
             this._switchTab('shelf');
         if (!this.isExpanded) {
@@ -5626,9 +6039,9 @@ export const NotchNux = GObject.registerClass({
             return null;
         let height = this.isExpanded ? this._measureDashboardHeight() : this.get_height();
         return {
-            x: monitor.x + Math.floor((monitor.width - DASHBOARD_WIDTH) / 2),
+            x: monitor.x + Math.floor((monitor.width - this._dashWidth()) / 2),
             y: monitor.y,
-            width: DASHBOARD_WIDTH,
+            width: this._dashWidth(),
             height: Math.max(height, PILL_HEIGHT),
         };
     }
@@ -5676,7 +6089,8 @@ export const NotchNux = GObject.registerClass({
         dz.zone[armed ? 'add_style_class_name' : 'remove_style_class_name']('nook-shelf-drop-armed');
         dz.zone[over ? 'add_style_class_name' : 'remove_style_class_name']('nook-shelf-drop-over');
         dz.zone.set_style(armed ? `border-color: ${accentHex()};` : null);
-        dz.title.text = over ? 'Release to add' : 'Drop files here';
+        if (dz.title)
+            dz.title.text = over ? dz.over : dz.idle;
     }
 
     _onFilesDropped(uris) {
@@ -5710,60 +6124,56 @@ export const NotchNux = GObject.registerClass({
         });
     }
 
-    // One file row: icon + name/size, then Send / Copy / Open / Reveal / Remove.
-    _buildShelfRow(f, devices) {
-        let row = new St.BoxLayout({ style_class: 'nook-shelf-row', orientation: Clutter.Orientation.HORIZONTAL, x_expand: true });
-        let rowIcon = new St.Icon({ icon_size: 20, style_class: 'nook-shelf-row-icon', y_align: Clutter.ActorAlign.CENTER });
-        if (f.gicon) rowIcon.gicon = f.gicon;
-        else rowIcon.icon_name = 'text-x-generic-symbolic';
-        row.add_child(rowIcon);
-
-        let meta = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
-        let name = new St.Label({ text: f.name, style_class: 'nook-shelf-row-name' });
-        name.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
-        meta.add_child(name);
-        meta.add_child(new St.Label({ text: f.sizeStr, style_class: 'nook-shelf-row-size' }));
-        row.add_child(meta);
-
+    // Actions for the selected files. One file: Send / Copy / Open / Reveal /
+    // Remove. Several: Send / Copy / Remove, each applied to all of them.
+    _buildShelfActions(chosen, devices) {
         let actions = new St.BoxLayout({ style_class: 'nook-shelf-row-actions', orientation: Clutter.Orientation.HORIZONTAL, y_align: Clutter.ActorAlign.CENTER });
-        const mkAction = (icon, tip, fn) => {
-            let b = new St.Button({ style_class: 'nook-shelf-action', reactive: true, can_focus: false });
+        let paths = chosen.map(f => f.path);
+        let one = chosen.length === 1 ? chosen[0] : null;
+        const mkAction = (icon, name, fn) => {
+            let b = new St.Button({ style_class: 'nook-shelf-action', reactive: true, can_focus: false, accessible_name: name });
             b.set_child(new St.Icon({ icon_name: icon, icon_size: 14 }));
             b.connect('clicked', fn);
             actions.add_child(b);
             return b;
         };
-        // Send: quick-share this file to a paired GSConnect device (the Linux
-        // "nearby share"). With one device we send straight to it; with several
-        // we pop a small menu to pick. Hidden entirely when nothing is paired.
+        // Send: quick-share to a paired GSConnect device (the Linux "nearby
+        // share"). With one device we send straight to it; with several we pop
+        // a small menu to pick. Hidden entirely when nothing is paired.
         if (devices && devices.length === 1) {
             let d = devices[0];
-            mkAction('send-to-symbolic', `Send to ${d.name}`, () => {
-                if (this._shelf.sendFileToDevice(d.path, f.path))
-                    this._flashShareStatus(`Sending to ${d.name}…`);
-                else
-                    this._flashShareStatus('Send failed');
-            });
+            mkAction('send-to-symbolic', `Send to ${d.name}`, () => this._sendShelfFiles(d, paths));
         } else if (devices && devices.length > 1) {
             let sendBtn = mkAction('send-to-symbolic', 'Send to device', () => {});
-            sendBtn.connect('clicked', () => this._showDevicePicker(sendBtn, f, devices));
+            sendBtn.connect('clicked', () => this._showDevicePicker(sendBtn, paths, devices));
         }
-        // Copy: put the real file on the clipboard, falling back to its URI as
-        // text if wl-copy isn't available.
-        mkAction('edit-copy-symbolic', 'Copy', () => {
-            if (!this._shelf.copyFileToClipboard(f.path))
-                this._shelf.copyToClipboard(f.uri);
-            this._flashShareStatus('Copied to clipboard');
+        // Copy: put the real file(s) on the clipboard, falling back to the
+        // URI as text if wl-copy isn't available.
+        mkAction('edit-copy-symbolic', paths.length > 1 ? `Copy ${paths.length} files` : 'Copy', () => {
+            if (!this._shelf.copyFilesToClipboard(paths))
+                this._shelf.copyToClipboard(chosen.map(f => f.uri).join('\n'));
+            this._flashShareStatus(paths.length > 1 ? `Copied ${paths.length} files` : 'Copied to clipboard');
         });
-        mkAction('document-open-symbolic', 'Open', () => this._shelf.openFile(f.path));
-        mkAction('folder-symbolic', 'Reveal', () => this._shelf.showInFiles(f.path));
-        mkAction('user-trash-symbolic', 'Remove', () => {
-            this._shelf.deleteFile(f.path);
+        if (one) {
+            mkAction('document-open-symbolic', 'Open', () => this._shelf.openFile(one.path));
+            mkAction('folder-symbolic', 'Reveal', () => this._shelf.showInFiles(one.path));
+        }
+        mkAction('user-trash-symbolic', paths.length > 1 ? `Remove ${paths.length} files` : 'Remove', () => {
+            this._shelf.deleteFiles(paths);
+            this._shelfSel = new Set();
             this._renderActiveTab();
         });
-        row.add_child(actions);
+        return actions;
+    }
 
-        return row;
+    _sendShelfFiles(device, paths) {
+        let sent = this._shelf.sendFilesToDevice(device.path, paths);
+        if (sent === 0)
+            this._flashShareStatus('Send failed');
+        else if (sent === 1)
+            this._flashShareStatus(`Sending to ${device.name}…`);
+        else
+            this._flashShareStatus(`Sending ${sent} files to ${device.name}…`);
     }
 
     // Quick Share footer: a status line plus a hint about where files go. The
@@ -5812,19 +6222,14 @@ export const NotchNux = GObject.registerClass({
     // Popup a device menu for a file when more than one device is paired. Reuses
     // the Studio picker registry so the outside-click guard treats it as
     // "inside" and picking a device doesn't collapse the dashboard.
-    _showDevicePicker(anchorBtn, f, devices) {
+    _showDevicePicker(anchorBtn, paths, devices) {
         let menu = new PopupMenu.PopupMenu(anchorBtn, 0.5, St.Side.TOP);
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
         this._studioMenus.push(menu);
         for (let d of devices) {
             let item = new PopupMenu.PopupMenuItem(d.name);
-            item.connect('activate', () => {
-                if (this._shelf.sendFileToDevice(d.path, f.path))
-                    this._flashShareStatus(`Sending to ${d.name}…`);
-                else
-                    this._flashShareStatus('Send failed');
-            });
+            item.connect('activate', () => this._sendShelfFiles(d, paths));
             menu.addMenuItem(item);
         }
         anchorBtn.connect('destroy', () => this._destroyStudioMenu(menu));
@@ -6136,10 +6541,13 @@ export const NotchNux = GObject.registerClass({
                 GLib.Source.remove(this._collapseTimeoutId);
                 this._collapseTimeoutId = null;
             }
-            if (!this.isExpanded && !this._expandTimeoutId) {
-                this._expandTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
+            // The call card owns the surface while it is up: hovering it (to
+            // reach its buttons) must not open the dashboard over it.
+            if (!this.isExpanded && !this._expandTimeoutId && !this._callCardShowing() &&
+                this._config.isFeatureEnabled('hoverOpen')) {
+                this._expandTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._config.hoverDelay, () => {
                     this._expandTimeoutId = null;
-                    if (this._pointerInside && !this.isExpanded && !this._anyOwnedMenuOpen())
+                    if (this._pointerInside && !this.isExpanded && !this._anyOwnedMenuOpen() && !this._callCardShowing())
                         this.expand();
                     return GLib.SOURCE_REMOVE;
                 });
@@ -6159,7 +6567,7 @@ export const NotchNux = GObject.registerClass({
             // closes the notch, never a stray pointer move.
             // Mid file-drag the notch stays open until the drag ends.
             if (this.isExpanded && !this._collapseTimeoutId && !this._anyOwnedMenuOpen() && !this._kbGrab && !this._dropHold) {
-                this._collapseTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+                this._collapseTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
                     this._collapseTimeoutId = null;
                     if (!this._pointerInside && this.isExpanded && !this._anyOwnedMenuOpen() && !this._dropHold)
                         this.collapse();
@@ -6180,16 +6588,56 @@ export const NotchNux = GObject.registerClass({
         // Clicking the collapsed pill opens it. Clicks inside the expanded
         // dashboard are always left to propagate to their controls — the
         // dashboard never collapses from an internal click.
+        if (event.get_button() === 3 && this._alertShowing) {
+            this._dismissAlert();
+            return Clutter.EVENT_STOP;
+        }
+        // Middle click on the pill plays or pauses.
+        if (event.get_button() === 2 && !this.isExpanded && this._mpris.getActiveTrackInfo().hasMedia) {
+            this._clearHoverTimers();   // a click for the player, not to open
+            this._bump();
+            this._mpris.playPause();
+            return Clutter.EVENT_STOP;
+        }
         if (event.get_button() === 3 &&
-            (!this.isExpanded || this._isDescendantOf(global.stage.get_event_actor(event), this._compactStack))) {
+            (!this.isExpanded || this._isDescendantOf(global.stage.get_event_actor(event), this._headerWrap))) {
             this._openPillMenu();
             return Clutter.EVENT_STOP;
         }
-        if (event.get_button() === 1 && !this.isExpanded && !this._anyOwnedMenuOpen()) {
+        if (event.get_button() === 1 && !this.isExpanded && !this._anyOwnedMenuOpen() && !this._callCardShowing()) {
             this._untuckForExpand();
             this.expand();
         }
         return Clutter.EVENT_PROPAGATE;
+    }
+
+    // Give the button under the pointer its press animation, unless it has one.
+    _feelPress(event) {
+        let type = event.type();
+        if (type !== Clutter.EventType.BUTTON_PRESS && type !== Clutter.EventType.TOUCH_BEGIN)
+            return Clutter.EVENT_PROPAGATE;
+        for (let a = global.stage.get_event_actor(event); a && a !== this; a = a.get_parent()) {
+            if (a instanceof St.Button) {
+                let w = a.width;
+                addPressFeedback(a, w < 60 ? 0.88 : w < 180 ? 0.94 : 0.98);
+                break;
+            }
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    // The closed island dips and comes back: the answer to an action that
+    // changes nothing else on screen (skip, pause, a level at its end).
+    _bump() {
+        if (this.isExpanded || !St.Settings.get().enable_animations)
+            return;
+        let s = this._surface;
+        s.set_pivot_point(0.5, 0);
+        s.remove_transition('scale-x');
+        s.remove_transition('scale-y');
+        s.scale_x = 0.95;
+        s.scale_y = 0.92;
+        s.ease({ scale_x: 1, scale_y: 1, duration: 320, mode: Clutter.AnimationMode.EASE_OUT_BACK });
     }
 
     _onStageClicked(event) {
@@ -6326,22 +6774,28 @@ export const NotchNux = GObject.registerClass({
 
         // Keep the Tray tab's meters/devices/battery live while open.
         this._startSystemRefresh();
+        this._mpris.setWatched(true);
         // Refresh the Alerts tab count badge on every open (the active tab may
         // not be the notifications tab, so its own render won't run).
         this._updateTabCountBadge();
 
         let monitor = Main.layoutManager.primaryMonitor;
         if (!monitor) return;
-        let targetX = monitor.x + Math.floor((monitor.width - DASHBOARD_WIDTH) / 2);
         let targetY = monitor.y;
 
+        // Reopened while still closing: carry on from what is showing.
+        let reopened = this._dashboard.visible && this._dashboard.opacity > 0;
         this._dashboard.remove_all_transitions();
-        this._dashboard.opacity = 0;
-        this._dashboard.translation_y = -10;
+        if (!reopened) {
+            this._dashboard.opacity = 0;
+            this._dashboard.translation_y = -8;
+        }
         this._dashboard.visible = true;
 
         // Measure natural height of the active tab at dashboard width.
         let targetHeight = this._measureDashboardHeight();
+        let width = this._dashWidth();
+        let targetX = monitor.x + Math.floor((monitor.width - width) / 2);
 
         // Blur deepens alongside the unfold (no-op when blur is disabled).
         if (this._blurActive)
@@ -6352,18 +6806,24 @@ export const NotchNux = GObject.registerClass({
             scale_x: 1.0, scale_y: 1.0, duration: 200,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD });
 
-        // Pill stays pinned at the top; the dashboard fades in just behind
-        // the box's growth so it never pokes outside the surface.
+        // The pill's row fades out as the dashboard, whose own header carries
+        // the clock, fades in behind it.
+        this._stopPillMarquee();
+        this._pillEq.stop();
         this._pill.remove_all_transitions();
         this._pill.visible = true;
         this._pill.opacity = 255;
+        this._restColumn.remove_all_transitions();
+        this._restColumn.ease({
+            opacity: 0, duration: this._pace(150), mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onComplete: () => { this._restColumn.visible = false; } });
         this._dashboard.ease({
             opacity: 255, translation_y: 0,
-            delay: 70, duration: 340, mode: Clutter.AnimationMode.EASE_OUT_QUINT });
+            delay: reopened ? 0 : this._pace(30), duration: this._pace(280), mode: Clutter.AnimationMode.EASE_OUT_CUBIC });
         // One spring from wherever the box is now (pill, peek, or a collapse
-        // still in flight) to the dashboard: a quick bloom with ~2.5 % give.
-        springTo(this, { x: targetX, y: targetY, width: DASHBOARD_WIDTH, height: targetHeight },
-            { duration: 560, damping: 0.76 });
+        // still in flight) to the dashboard. It lands without overshooting.
+        springTo(this, { x: targetX, y: targetY, width, height: targetHeight },
+            { duration: this._pace(550), damping: 1 });
 
         if (!this._railPlaced)
             this._queueRailPlacement();
@@ -6376,6 +6836,7 @@ export const NotchNux = GObject.registerClass({
         this._pauseMediaAnimations();
         this._leaveTab(this._activeTab);
         this._stopSystemRefresh();
+        this._mpris.setWatched(false);
         this._surface.remove_style_class_name('notchnux-island-expanded');
 
         let monitor = Main.layoutManager.primaryMonitor;
@@ -6385,18 +6846,19 @@ export const NotchNux = GObject.registerClass({
         this._pill.visible = true;
         this._pill.opacity = 255;
 
-        if (this._blurActive)
-            this._animateBlurRadius(this._blurCfg.collapsedRadius);
-
         this._surface.set_pivot_point(0.5, 0.0);
         this._surface.remove_all_transitions();
         this._surface.scale_x = 1.0;
         this._surface.scale_y = 1.0;
 
-        // Content leaves first and fast; the box then folds back into the
-        // pill on a critically damped spring (no bounce on close).
+        this._restColumn.remove_all_transitions();
+        this._restColumn.visible = true;
+        this._restColumn.ease({
+            opacity: 255, delay: this._restColumn.opacity > 0 ? 0 : this._pace(60), duration: this._pace(220), mode: Clutter.AnimationMode.EASE_OUT_QUAD });
+        // Content leaves first and fast; the box then folds back into the pill.
+        this._dashboard.remove_all_transitions();
         this._dashboard.ease({
-            opacity: 0, translation_y: -6, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            opacity: 0, translation_y: -6, duration: this._pace(160), mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onComplete: () => {
                 this._dashboard.visible = false;
                 this._dashboard.translation_y = 0;
@@ -6405,16 +6867,33 @@ export const NotchNux = GObject.registerClass({
         // after it has sat untouched for a while (see _updateTuck), never the
         // moment the pointer drifts off the dashboard.
         this._tucked = false;
-        springTo(this, this._restGeometry(), { duration: 420, damping: 1 });
+        this._balancePillClock();
+        this._refreshLive();
+        springTo(this, this._restGeometry(), { duration: this._pace(450), damping: 1 });
+        if (!this._nnSpring)
+            this._onSpringSettled();   // animations are off
         if (this._afterCollapseId) GLib.Source.remove(this._afterCollapseId);
-        this._afterCollapseId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 380, () => {
+        this._afterCollapseId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._pace(400), () => {
             this._afterCollapseId = 0;
             if (!this.isExpanded) {
                 this._promoteAlert();
                 this._updateTuck();
+                this._freeClosedTabs();
             }
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // These tabs are built again each time they show, so what they hold
+    // (pictures, thumbnails) is let go once the notch has closed.
+    _freeClosedTabs() {
+        for (let tab of ['shelf', 'wallpaper', 'studio', 'usage', 'apps']) {
+            let host = this._tabHosts.get(tab);
+            if (!host || host.get_n_children() === 0)
+                continue;
+            this._teardownTabContent(tab);
+            host.destroy_all_children();
+        }
     }
 
     // ============================================================
@@ -6498,12 +6977,18 @@ export const NotchNux = GObject.registerClass({
         if (this._destroyed) return;
         let date = new Date();
         this._checkEventHeadsUp?.();
-        this._pillClock.set_text(pillClockText(date));
+        this._pillClock.set_text(pillClockText(date, this._config.isFeatureEnabled('pillDate')));
+        this._headDate.set_text(fmt(date, HEAD_DATE_FMT));
+        this._headTime.set_text(fmt(date, PILL_TIME_FMT));
 
         let showBattery = this._config.isFeatureEnabled('showBattery');
         this._pillBatteryBox.visible = showBattery;
-        if (!showBattery)
+        this._headBattery.visible = showBattery;
+        if (!showBattery) {
+            if (!this.isExpanded)
+                this._syncPillWidth();
             return;
+        }
         let bat = this._system.getBatteryInfo();
         let iconName = 'battery-good-symbolic';
         if (bat.isCharging) iconName = 'battery-caution-charging-symbolic';
@@ -6513,6 +6998,8 @@ export const NotchNux = GObject.registerClass({
         // A hidden label measures 0 px, so the pill just gets narrower.
         this._pillBatteryLabel.visible = this._config.isFeatureEnabled('pillBatteryPercent');
         this._pillBatteryLabel.set_text(`${Math.round(bat.percentage)}%`);
+        this._headBatteryIcon.icon_name = iconName;
+        this._headBatteryLabel.set_text(`${Math.round(bat.percentage)}%`);
 
         // The clock string ("16 Thu · 3:09 PM") and battery % ("9%"→"100%") both
         // change the content width, so the collapsed pill must resize to keep the
@@ -6539,4 +7026,7 @@ export const NotchNux = GObject.registerClass({
 
 installProductivity(NotchNux.prototype);
 installLedge(NotchNux.prototype);
+installPhone(NotchNux.prototype);
+installUsage(NotchNux.prototype);
+installApps(NotchNux.prototype);
 installTray(NotchNux.prototype);

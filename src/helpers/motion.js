@@ -51,13 +51,33 @@ function springState(x0, v0, damping, t) {
     return [x, -damping * w * x + e * wd * (B * cos - x0 * sin)];
 }
 
+// Round a box to whole pixels. A property that keeps its value costs nothing,
+// so the slow tail of a spring stops laying the island out for fractions of a
+// pixel. The width changes in steps of two around the target's centre, so a
+// centred box doesn't shake sideways as x and width round apart.
+export function toWholePixels(box, target) {
+    if ('x' in box && 'width' in box) {
+        let centre = Math.trunc(box.x + box.width / 2 - target.x - target.width / 2);
+        box.width = target.width + 2 * Math.round((box.width - target.width) / 2);
+        box.x = target.x + centre - (box.width - target.width) / 2;
+    }
+    for (let k of ['y', 'height']) {
+        if (k in box)
+            box[k] = Math.round(box[k]);
+    }
+}
+
 // Spring `actor`'s numeric properties (x, y, width, height, opacity…) to
 // `target`. A running spring on the same actor is replaced from its current
 // values *and velocity*, so a hover-out mid-open turns around smoothly
 // instead of stopping dead and restarting (no velocity "brick wall").
 export function springTo(actor, target, { duration = 460, damping = 0.76, onComplete = null } = {}) {
     let inherited = actor._nnSpring ? (actor._nnSpringVel ?? {}) : {};
-    stopSpring(actor);
+    // Replaced, not settled: the owner keeps what it holds for the flight.
+    if (actor._nnSpring) {
+        actor._nnSpring.stop();
+        actor._nnSpring = null;
+    }
     for (let k of Object.keys(target))
         actor.remove_transition(k);
     let keys = Object.keys(target);
@@ -112,11 +132,19 @@ export function springTo(actor, target, { duration = 460, damping = 0.76, onComp
             return;
         }
         let t = elapsed / duration;
+        let next = {};
         for (let k of keys) {
             let [x, v] = springState(from[k] - target[k], v0[k], damping, t);
-            actor[k] = target[k] + x;
+            next[k] = target[k] + x;
             vel[k] = v / duration;
         }
+        toWholePixels(next, target);
+        // The owner redraws its shape once per frame, not once per property.
+        actor._nnBatch = true;
+        for (let k of keys)
+            actor[k] = next[k];
+        actor._nnBatch = false;
+        actor._onSpringFrame?.();
     });
     tl.connect('completed', finish);
     actor._nnSpring = tl;
@@ -131,15 +159,18 @@ export function stopSpring(actor) {
     }
 }
 
-// Tactile press: the button dips to 96 % while held and springs back on
-// release. Purely a transform, so it never triggers relayout.
+// Press feedback: the button dips while held and springs back past its size on
+// release. A transform, so nothing is laid out again. Adding it twice is safe.
 export function addPressFeedback(button, scale = 0.96) {
+    if (button._nnPress)
+        return;
+    button._nnPress = true;
     button.set_pivot_point(0.5, 0.5);
     button.connect('notify::pressed', () => {
         button.ease({
             scale_x: button.pressed ? scale : 1,
             scale_y: button.pressed ? scale : 1,
-            duration: button.pressed ? 90 : 220,
+            duration: button.pressed ? 80 : 280,
             mode: button.pressed ? Clutter.AnimationMode.EASE_OUT_QUAD
                 : Clutter.AnimationMode.EASE_OUT_BACK,
         });

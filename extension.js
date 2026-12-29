@@ -4,6 +4,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { NotchNux } from './src/notchnux.js';
 import { ConfigStore } from './src/helpers/config.js';
+import { stopSpring } from './src/helpers/motion.js';
 
 export default class NotchNuxExtension extends Extension {
     enable() {
@@ -38,6 +39,10 @@ export default class NotchNuxExtension extends Extension {
         // 1. Remove and destroy widget
         if (this._notch) {
             this._notch._disabling = true;
+            // A resize still animating would otherwise tick on a detached
+            // actor between removeChrome() and destroy().
+            stopSpring(this._notch);
+            this._notch.remove_all_transitions();
             Main.layoutManager.removeChrome(this._notch);
             this._notch.destroy();
             this._notch = null;

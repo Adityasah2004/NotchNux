@@ -513,15 +513,32 @@ class AnalogClock extends St.DrawingArea {
 // ============================================================
 // Four thin bars whose scale_y bounces on staggered Clutter tweens — again
 // standing in for the CSS @keyframes the concept uses, which St can't run.
+// Every moving set of bars is stepped by one timer, BARS_FPS times a second.
+// An ease per bar had the shell redraw at the screen's full rate for as long
+// as music played. The timer stops when no bars are moving on screen.
+const BARS_FPS = 15;
+const movingBars = new Set();
+let barsTimerId = 0;
+
+function syncBarsTimer() {
+    if (movingBars.size && !barsTimerId) {
+        barsTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.round(1000 / BARS_FPS), () => {
+            for (let bars of movingBars)
+                bars._step();
+            return GLib.SOURCE_CONTINUE;
+        });
+    } else if (!movingBars.size && barsTimerId) {
+        GLib.Source.remove(barsTimerId);
+        barsTimerId = 0;
+    }
+}
+
 export const EqBars = GObject.registerClass(
 class EqBars extends St.BoxLayout {
     _init() {
         super._init({ style_class: 'nook-eq', y_align: Clutter.ActorAlign.END });
         this._bars = [];
         this._running = false;
-        let delays = [100, 500, 800, 300];
-        // Tint the bars with the live accent (CSS hardcodes blue). EqBars is
-        // rebuilt on each media render, so reading accent here keeps it current.
         let accentStyle = `background-color: ${accentHex()};`;
         for (let i = 0; i < 4; i++) {
             let bar = new St.Widget({ style_class: 'nook-eq-bar', y_align: Clutter.ActorAlign.END });
@@ -529,48 +546,58 @@ class EqBars extends St.BoxLayout {
             bar.set_pivot_point(0.5, 1.0);
             bar.scale_y = 0.3;
             this.add_child(bar);
-            this._bars.push({ actor: bar, delay: delays[i] });
+            this._bars.push({ actor: bar, from: 0.3, to: 0.3, left: 0, steps: 1 });
         }
+        this.connect('notify::mapped', () => this._sync());
+        this.connect('destroy', () => {
+            this._running = false;
+            movingBars.delete(this);
+            syncBarsTimer();
+        });
     }
 
-    // Re-tint the bars to the current accent. Used for the persistent pill EQ,
-    // which is built once and must recolour live when the accent changes.
-    setAccentColor() {
-        let style = `background-color: ${accentHex()};`;
+    // null: the accent colour.
+    setColor(hex) {
+        let style = `background-color: ${hex ?? accentHex()};`;
         for (let b of this._bars) b.actor.set_style(style);
     }
 
     start() {
         if (this._running) return;
         this._running = true;
-        for (let b of this._bars) {
-            b._id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, b.delay, () => {
-                b._id = 0;   // fired: stop() must not remove it again
-                this._bounce(b.actor);
-                return GLib.SOURCE_REMOVE;
-            });
-        }
-    }
-
-    _bounce(actor) {
-        if (!this._running) return;
-        actor.ease({
-            scale_y: 0.25 + Math.random() * 0.75,
-            duration: 260 + Math.random() * 220,
-            mode: Clutter.AnimationMode.EASE_IN_OUT_SINE,
-            onComplete: () => {
-                if (!this._running) return;
-                this._bounce(actor);
-            },
-        });
+        this._sync();
     }
 
     stop() {
+        if (!this._running) return;
         this._running = false;
+        this._sync();
         for (let b of this._bars) {
-            if (b._id) { GLib.Source.remove(b._id); b._id = 0; }
-            b.actor.remove_all_transitions();
-            b.actor.scale_y = 0.3;
+            b.from = b.to = b.actor.scale_y = 0.3;
+            b.left = 0;
+        }
+    }
+
+    // Moving only while playing, on screen and allowed to animate.
+    _sync() {
+        if (this._running && this.mapped && St.Settings.get().enable_animations)
+            movingBars.add(this);
+        else
+            movingBars.delete(this);
+        syncBarsTimer();
+    }
+
+    // One step: each bar goes on to its height, then picks another.
+    _step() {
+        for (let b of this._bars) {
+            if (b.left <= 0) {
+                b.from = b.actor.scale_y;
+                b.to = 0.25 + Math.random() * 0.75;
+                b.left = b.steps = 4 + Math.floor(Math.random() * 4);
+            }
+            b.left--;
+            let p = 1 - b.left / b.steps;
+            b.actor.scale_y = b.from + (b.to - b.from) * p * p * (3 - 2 * p);
         }
     }
 });

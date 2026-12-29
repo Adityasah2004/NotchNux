@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: one header row, a smaller pill and a month calendar
+
+- The open notch is 640 px wide and has one header row with the tabs on the left and the battery, date and time on the right.
+- The closed pill is 32 px tall and keeps the clock centred. While a song is loaded it shows the cover on the left and moving bars on the right.
+- The Music tab shows a square cover, a seek bar and a volume slider. The seek bar and the bars take their colour from the cover. Lyrics open beside the player.
+- The Calendar tab shows a month grid beside the day's events.
+- Every button shrinks while it is held. The notch opens without bouncing past its final size.
+- A middle click on the pill plays or pauses. A right click on an alert dismisses it.
+- Alerts have two lines: a title, and what happened below it.
+- Home no longer shows a greeting. The weather sits in the calendar card.
+- A new Devices tab lists connected accessories and their batteries.
+- A new Apps tab shows how long each app had the focus today, over 7 days or over 30 days. It is off until you turn on App usage. The times stay on this computer.
+- New switches: Date on pill, Song title in the pill, Spinning record, Open on hover, Switch tabs on hover. New settings: Opening time and Hover delay.
+
+### Fixed: flicker while opening and closing
+
+- The pill and the dashboard now fade across each other. The notch was almost empty for 2 to 5 frames in between.
+- Reopening the notch while it closes carries on from what is showing.
+- The corner radius follows the height. It used to jump by 14 px in one frame.
+- The glass changes its blur strength once the notch is small, not at the start of closing.
+- The notch no longer moves 1 px sideways when it changes direction.
+
+### Changed: less work for GNOME Shell
+
+Measured in a headless GNOME 50.6 session at 1280x800 with glass on, against the version before this one:
+
+| | Before | Now |
+|---|---|---|
+| Closed, song playing, 8 s | 1110 ms CPU, 474 frames | 330 ms, 118 frames |
+| Closed, song paused, 8 s | 770 ms CPU, 475 frames | 50 ms, 0 frames |
+| Opening and closing 10 times | 5390 ms CPU | 3830 ms |
+
+- One timer moves all the music bars, 15 times a second, and stops when none are on screen.
+- The glass copies only the wallpaper and the windows behind the notch. It is blurred at a half or a quarter of its size.
+- The notch moves in whole pixels and updates its shape only when it has changed.
+- Players are read every 10 seconds while the notch is closed, and not at all when no player is running.
+- Lyrics wake for the next line instead of 4 times a second.
+- The Shelf, Wallpaper, Studio, AI and Apps tabs free their contents when the notch closes.
+
 ### Added
 - New setting "Battery percentage on pill" (Preferences → Tabs → Features):
   turn off the percentage text and keep only the battery icon on the
@@ -34,9 +73,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     instead of failing.
   - `PopupMenu.open()`/`close()` take an options object now.
 
+### Changed — Shelf and Clipboard in one tab
+- The Clipboard tab is gone: the **Shelf** now has a Files | Clipboard toggle,
+  with a count on each side.
+- **Files** is drawn as a bookshelf: files stand face-out on a ledge (images
+  as their own thumbnails, other files with their type's icon), five per
+  ledge. Clicking a file toggles it in the selection (a check marks it), so
+  you can pick one, a few, or all of them with **Select all**. With one file
+  selected the bar below has Send, Copy, Open, Reveal and Remove; with
+  several, Send (each file goes to the GSConnect device in turn), Copy (all
+  of them as one file list, ready to paste) and Remove act on all of them. An "Add" slot follows the last file, and the whole shelf lights
+  up while a file is dragged over the notch (which also switches to Files).
+- **Clipboard** shows clips as two columns of cards: up to three lines of
+  text (monospace for code), a link/code/text mark, the source app and age,
+  and pin / remove. Search and Clear sit in the header.
+- Clipboard history is now the opt-in *Clipboard history* feature
+  (Preferences → Features, or **Turn on** in the Clipboard view). Anyone who
+  had the old Clipboard tab enabled keeps history on.
+
+### Added — AI usage
+- A new **AI** tab shows how much of your **Claude** and **Codex** plan
+  limits you've used: the same numbers Claude Code's `/usage` and Codex's
+  `/status` show. Each plan gets a card with its tier (Pro, Go…), a bar per
+  limit (5-hour, weekly, monthly), when it resets, and when it was updated.
+  The bar turns orange at 70 % and red at 90 %.
+- A short alert in the notch when a limit passes **80 %** and **95 %**,
+  once per limit window. Clicking it opens the AI tab.
+- Off by default (Preferences → Features → *AI usage*, or **Turn on** in
+  the tab). It reads the sign-ins Claude Code and Codex keep on this
+  computer and sends each only to its own service (Anthropic, OpenAI),
+  every 10 minutes while on. It never stores, logs or refreshes those
+  tokens. When Codex's sign-in has expired, the newest Codex session log
+  supplies its last known limits, marked as stale.
+
+### Added — phone calls
+- When the phone rings, the notch shows a call card instead of a banner: the
+  caller's photo or initials, their name or number, "Incoming call · <phone>",
+  and a red **Decline** and green **Answer** button. It stays up until the
+  phone stops ringing, shows even in Do Not Disturb (like a phone), and closes
+  an open dashboard first.
+- Answer and Decline really pick up and reject the call when the phone is
+  also paired with the computer over **Bluetooth** (PipeWire's hands-free
+  telephony, `org.pipewire.Telephony`). The call audio stays on the phone —
+  the computer refuses the Bluetooth audio link while the feature is on.
+  After answering, the card shows the call timer ("0:42 · On phone"), Hide
+  and a red **Hang up**. Hidden, the timer sits in the pill; clicking it
+  brings the in-call card back. (The phone's loudspeaker can't be switched
+  from the computer: neither Bluetooth hands-free nor KDE Connect has a
+  command for it.)
+- With only GSConnect (KDE Connect can't answer or reject calls), Decline
+  silences the phone's ringer and Answer says Bluetooth pairing is needed;
+  a call answered on the phone shows the timer in the pill. Toggle under
+  Preferences → Features → *Phone calls*.
+
+### Fixed — notification buttons
+- Action buttons in the notification peek ("Reply", "Mark as read"…) did
+  nothing on GNOME 50, which hands out `MessageTray.Action` objects with
+  `activate()` instead of `{label, callback}`.
+
 ### Changed — extensions.gnome.org readiness
-- Clipboard history is now opt-in for new installs (Preferences → Tabs);
-  the metadata description declares clipboard and network use.
+- Clipboard history is now opt-in for new installs; the metadata description
+  declares clipboard and network use.
 - Logging goes through one helper: each distinct error is logged once per
   session (a failing poll can't flood the journal) and diagnostic messages
   only appear with `NOTCHNUX_DEBUG=1`. No more enable/disable log lines.
@@ -49,6 +146,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `pack.sh` to build the upload zip.
 
 ### Fixed
+- Disabling the extension while the notch was still resizing left its spring
+  ticking on a detached actor (a Clutter warning in the journal).
 - The wallpaper thumbnail worker is killed when the extension is disabled
   instead of being left to finish on its own.
 - Preferences rows with "&" in their text show it again: "Volume &
