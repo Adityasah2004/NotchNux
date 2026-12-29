@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-29
+
 ### Changed: one header row, a smaller pill and a month calendar
 
 - The open notch is 640 px wide and has one header row with the tabs on the left and the battery, date and time on the right.
@@ -28,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The corner radius follows the height. It used to jump by 14 px in one frame.
 - The glass changes its blur strength once the notch is small, not at the start of closing.
 - The notch no longer moves 1 px sideways when it changes direction.
+
+### Fixed: spacing in the Alerts tab
+
+- The text of an alert no longer touches its icon.
+
+### Changed: README
+
+- The README has new screenshots with sample data and shorter text. It now names GNOME 50 and 51 on Wayland, which is what the extension supports.
 
 ### Changed: less work for GNOME Shell
 
@@ -51,13 +61,13 @@ Measured in a headless GNOME 50.6 session at 1280x800 with glass on, against the
   turn off the percentage text and keep only the battery icon on the
   collapsed pill.
 
-### Added — header shortcuts, 1 to 8
+### Added: header shortcuts, 1 to 8
 - Preferences → Tabs → **Header shortcuts** sets how many tabs sit beside
   Home, 1 to 8 (5 before, still the default). Lowering it hides the extra
   shortcuts; raising it again brings them back until you next edit them in
   the grid.
 
-### Added — GNOME 51 support
+### Added: GNOME 51 support
 - `shell-version` is now GNOME 50 and 51. GNOME 51 ("A Coruña") removed
   several APIs the extension used:
   - `St.BoxLayout`'s `vertical` property is gone; every box now uses
@@ -73,7 +83,7 @@ Measured in a headless GNOME 50.6 session at 1280x800 with glass on, against the
     instead of failing.
   - `PopupMenu.open()`/`close()` take an options object now.
 
-### Changed — Shelf and Clipboard in one tab
+### Changed: Shelf and Clipboard in one tab
 - The Clipboard tab is gone: the **Shelf** now has a Files | Clipboard toggle,
   with a count on each side.
 - **Files** is drawn as a bookshelf: files stand face-out on a ledge (images
@@ -91,7 +101,7 @@ Measured in a headless GNOME 50.6 session at 1280x800 with glass on, against the
   (Preferences → Features, or **Turn on** in the Clipboard view). Anyone who
   had the old Clipboard tab enabled keeps history on.
 
-### Added — AI usage
+### Added: AI usage
 - A new **AI** tab shows how much of your **Claude** and **Codex** plan
   limits you've used: the same numbers Claude Code's `/usage` and Codex's
   `/status` show. Each plan gets a card with its tier (Pro, Go…), a bar per
@@ -106,7 +116,7 @@ Measured in a headless GNOME 50.6 session at 1280x800 with glass on, against the
   tokens. When Codex's sign-in has expired, the newest Codex session log
   supplies its last known limits, marked as stale.
 
-### Added — phone calls
+### Added: phone calls
 - When the phone rings, the notch shows a call card instead of a banner: the
   caller's photo or initials, their name or number, "Incoming call · <phone>",
   and a red **Decline** and green **Answer** button. It stays up until the
@@ -126,12 +136,12 @@ Measured in a headless GNOME 50.6 session at 1280x800 with glass on, against the
   a call answered on the phone shows the timer in the pill. Toggle under
   Preferences → Features → *Phone calls*.
 
-### Fixed — notification buttons
+### Fixed: notification buttons
 - Action buttons in the notification peek ("Reply", "Mark as read"…) did
   nothing on GNOME 50, which hands out `MessageTray.Action` objects with
   `activate()` instead of `{label, callback}`.
 
-### Changed — extensions.gnome.org readiness
+### Changed: extensions.gnome.org readiness
 - Clipboard history is now opt-in for new installs; the metadata description
   declares clipboard and network use.
 - Logging goes through one helper: each distinct error is logged once per

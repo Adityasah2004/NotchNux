@@ -2,197 +2,235 @@
 
 # NotchNux
 
-### A dynamic, macOS-style **Notch** and dashboard for GNOME Shell
+### A notch and dashboard for GNOME Shell
 
-A pill that lives at the top of your screen, morphs to show what you're doing, and springs open into a dashboard for your day: tasks, a focus timer, notes, music, calendar, weather, notifications, system controls and a file shelf.
+A small pill sits at the top of your screen and shows the date, time and battery. Point at it and it opens into a dashboard with your tasks, a focus timer, notes, music, calendar, weather, notifications, system controls and a file shelf.
 
-![NotchNux collapsed pill](assets/pill-collapsed.png)
+![The closed pill while a song plays](assets/pill-collapsed.png)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-7aa2ff.svg)](LICENSE)
-![GNOME Shell 50](https://img.shields.io/badge/GNOME%20Shell-50-4a90d9.svg)
-![Wayland & X11](https://img.shields.io/badge/Wayland%20%26%20X11-supported-32b76c.svg)
+![GNOME Shell 50 and 51](https://img.shields.io/badge/GNOME%20Shell-50%20%7C%2051-4a90d9.svg)
+![Wayland](https://img.shields.io/badge/Wayland-supported-32b76c.svg)
 
 </div>
 
----
+## What it does
 
-## ✨ What is it?
+NotchNux adds a pill to the middle of the top edge. Turn on *Hide top panel* in Preferences to remove the GNOME top bar.
 
-NotchNux replaces the default GNOME top-bar clock with a **living pill**. At a glance it shows the date, time, battery and privacy (mic/camera) indicators. It hosts one **live activity** at a time — a running focus timer, or the track that's playing. When a notification arrives, the pill **morphs into a banner** with action buttons. Hover or click and it **springs open** into a dashboard that starts on **Home**: what's next today, your tasks, the focus timer and now-playing, all in one glance.
+The closed pill shows the date, time and battery, and a dot while an app uses the microphone or camera. While a focus timer runs, the pill shows the countdown. While a song plays, it shows the cover and moving bars.
 
+A new notification turns the pill into a banner with its action buttons. An incoming phone call turns it into a card with Decline and Answer.
 
+![Home tab](assets/home.png)
 
-## 🧩 Features
+## Features
 
-| | Feature | What it does |
-|---|---|---|
-| 🏠 | **Home** | Your next calendar event with the weather, your top tasks with a quick-add field, the focus timer and the playing song. |
-| ✅ | **Tasks** | A fast to-do list right under the notch. Type and press Enter to add (start with `!` to star it), click to edit, check off with a satisfying tick, review what you finished in **Done**. |
-| ⏱️ | **Focus** | A Pomodoro-style timer (15 / 25 / 50 min) with automatic short and long breaks. While it runs, the countdown lives in the pill, **Do Not Disturb** turns on (optional), and you get a banner with *Start break* when time's up. Survives screen locks. |
-| 📝 | **Notes** | A scratchpad that autosaves as you type. |
-| 🎵 | **Music / MPRIS** | Cover, seek bar, shuffle, repeat and volume. The seek bar takes its colour from the cover. Timed lyrics from lrclib.net open beside the player and follow the song. Works with any MPRIS player, such as Spotify or a browser. |
-| 🌤️ | **Weather** | Current conditions, an analog clock, humidity, wind, sunrise/sunset and hourly forecast. Auto-locates or set a manual location. |
-| 📷 | **Studio** | Live webcam preview (GStreamer) plus video and audio-only recording, with camera/mic device selection. |
-| 📅 | **Calendar** | A month grid beside the chosen day's events from GNOME Online Accounts. A dot marks days with events. Scroll the grid to move by day. |
-| 🔔 | **Alerts** | Notification history, and a **peek** mode where the pill expands into a banner with action buttons the moment a notification arrives. |
-| 🗂️ | **Shelf** | Two views in one tab. **Files**: a bookshelf of files dropped on the notch, browsed or pasted — select one to copy, open, reveal or **Quick Share** it to your phone through [GSConnect](https://github.com/GSConnect/gnome-shell-extension-gsconnect). **Clipboard**: the last 20 copied texts as cards, with search and pins (opt-in). |
-| 🖥️ | **Tray / System** | A Control Center: Wi-Fi, Bluetooth, hotspot and airplane toggles with in-notch network and device pickers; Silence, Night Light, screenshot and lock tiles; volume and brightness sliders; device batteries; and live CPU, memory, disk and network. |
-| 📞 | **Phone calls** | An incoming call shows as a card in the notch with red **Decline** / green **Answer**. With the phone paired over Bluetooth (hands-free), they really answer and reject the call — the audio stays on the phone — and the in-call card has the timer and **Hang up**. With only [GSConnect](https://github.com/GSConnect/gnome-shell-extension-gsconnect), Decline silences the ringer and the call timer shows in the pill. |
-| ⚡ | **AI usage** | The AI tab shows how much of your Claude and Codex plan limits you've used (5-hour, weekly, monthly), with reset times and an alert at 80 % and 95 %. Off by default; it uses the sign-ins Claude Code and Codex keep on your computer, sent only to Anthropic and OpenAI. |
-| 📊 | **Apps** | How long each app had the focus today, over 7 days or over 30 days. Off by default. The times stay on this computer. |
-| 🎧 | **Devices** | Connected accessories and their batteries. |
-| 🏝️ | **Island alerts** | Volume, brightness, charging, low battery, headphones and a 5-minute event heads-up grow out of the pill for a moment, one at a time. |
-| 🫥 | **Hide when idle** | Optional: the notch tucks into the top edge until something is live, or you rest the pointer at the top centre. |
-| 🔲 | **Grid launcher** | Home plus one to eight shortcuts in the header (five by default; Preferences → Tabs → *Header shortcuts*); everything else (and the toggles) behind the grid button. Hold a tile to pick shortcuts. |
-| ⏲️ | **Stopwatch, Keep Awake, Stats** | A stopwatch with laps, a keep-awake toggle, and memory/CPU in the pill. Two-finger swipe skips tracks; right-click the pill for a quick menu. |
-| 🎨 | **Theming** | Pick any accent color — the whole UI, dials and highlights recolor live. Reorder or hide dashboard tabs, and toggle individual features on/off, from a **native preferences window**. |
+| Feature | What it does |
+|---|---|
+| Home | Shows your next event, the weather, your top tasks, the focus timer and the current song. |
+| Tasks | Press Enter to add a task. Start it with `!` to star it, and click it to edit it. The Done view lists what you finished. |
+| Focus | Runs a 15, 25 or 50 minute timer with short and long breaks. It can turn on Do Not Disturb while it runs. It also has a stopwatch with laps. |
+| Notes | Saves plain text as you type. |
+| Music | Controls any MPRIS player, such as Spotify or a browser. It has a seek bar, shuffle, repeat, volume and timed lyrics from lrclib.net. |
+| Weather | Shows current conditions, humidity, wind, sunrise, sunset and the next hours. It finds your location, or you can set one. |
+| Calendar | Shows a month grid beside the chosen day's events from GNOME Online Accounts. A dot marks each day with events. |
+| Alerts | Lists your notifications. |
+| Shelf | Holds files you drop, pick or paste, so you can copy, open or send them. The Clipboard view keeps the last 20 copied texts once you turn it on. |
+| Tray | Has switches for Wi-Fi, Bluetooth, hotspot, airplane mode, Silence and Night Light, sliders for volume and brightness, device batteries, and CPU, memory, disk and network use. |
+| Phone calls | Shows the caller with Decline and Answer buttons. See [Phone calls](#phone-calls) for what your phone needs. |
+| Devices | Lists connected accessories and their batteries. |
+| Apps | Shows how long each app had the focus today, over 7 days or over 30 days. It is off by default. |
+| AI | Shows how much of your Claude and Codex plan limits you have used and when they reset. It alerts you at 80% and 95%. It is off by default. |
+| Studio | Shows your webcam and records video or audio. |
+| Wallpaper | Lets you scroll through a folder of wallpapers. It can also change the wallpaper on a timer. |
+| Island alerts | Shows volume, brightness, charging, low battery, headphones and events that start in 5 minutes. |
 
-### Collapsed pill indicators
-- 📆 Date & time (pill sizes to its content so the clock never truncates)
-- 🔋 Battery percentage & charging state
-- 🎤/📷 Privacy dots the moment the mic or camera is in use
-- ⏱️ Focus countdown while a session runs — click it to jump to the Focus tab
-- 🎶 The cover and moving bars while a song is loaded, or its title in place of the clock if you turn that on
+The header holds Home and one to eight shortcuts. The grid button opens everything else. Hold a tile in the grid to choose your shortcuts.
 
-![Focus timer live in the pill](assets/pill-focus.png)
+## Screenshots
 
-## 🖼️ Screenshots
+The names, events and devices in these pictures are sample data.
 
-<div align="center">
+### Pill, notification and call
 
-**Home** — your day at a glance
-![Home](assets/home.png)
+![Focus countdown in the closed pill](assets/pill-focus.png)
+![Notification banner with Reply and Mark as read](assets/peek-screenshot.png)
+![Incoming call card](assets/call.png)
 
-**Tasks** — quick add, star, edit in place, tick off
-![Tasks](assets/tasks.png)
+### Music and lyrics
 
-**Focus** — Pomodoro timer with breaks, do-not-disturb and today's stats
-![Focus](assets/focus.png)
+![Music tab](assets/music.png)
+![Lyrics beside the player](assets/lyrics.png)
 
-**Notes** — an autosaving scratchpad
-![Notes](assets/notes.png)
+### Tasks
 
-**Music**: cover, seek bar, shuffle, repeat and volume
-![Music dashboard](assets/music.png)
+![Tasks tab](assets/tasks.png)
 
-**Weather** — analog clock, current conditions and details
-![Weather dashboard](assets/weather.png)
+### Focus
 
-**Tray / System** — connectivity, quick tiles, volume and brightness sliders, device batteries and live system meters
-![Tray dashboard](assets/tray.png)
+![Focus tab](assets/focus.png)
 
-**Calendar**: a month grid and the day's events
-![Calendar dashboard](assets/calendar.png)
+### Notes
 
-**Alerts** — grouped notification history with a live unread count
-![Alerts dashboard](assets/alerts.png)
+![Notes tab](assets/notes.png)
 
-**Shelf** — a click-to-browse / paste-a-file zone with Quick Share to paired devices
-![Shelf dashboard](assets/shelf.png)
+### Calendar
 
-**Studio** — live webcam preview plus camera & audio recording
-![Studio dashboard](assets/studio.png)
+![Calendar tab](assets/calendar.png)
 
-**Notification peek** — the pill smoothly expands into a banner with actions
-![Notification peek](assets/peek-screenshot.png)
+### Weather
 
-**Preferences** — a native GTK/libadwaita settings window for accent, tabs and features
+![Weather tab](assets/weather.png)
+
+### Tray
+
+![Tray tab](assets/tray.png)
+
+### Alerts
+
+![Alerts tab](assets/alerts.png)
+
+### Shelf
+
+![Shelf tab](assets/shelf.png)
+
+### Apps and devices
+
+![Apps tab](assets/apps.png)
+![Devices tab](assets/devices.png)
+
+### Studio
+
+![Studio tab](assets/studio.png)
+
+### Grid
+
+![Grid with every tab and switch](assets/grid.png)
+
+### Preferences
+
 ![Preferences window](assets/preferences.png)
 
-</div>
+## Installation
 
-## 📦 Installation
+You need:
 
-### Requirements
-- **GNOME Shell 50** (Wayland)
-- `gnome-shell-extensions` (for the `gnome-extensions` CLI)
-- **Optional:** GStreamer 1.0 (`gstreamer1-plugins-*` / `gstreamer1.0-plugins-*`) for the Studio webcam & recording tab
+- GNOME Shell 50 or 51 on Wayland
+- the `gnome-extensions` command
+- GStreamer 1.0 plugins, only for the Studio tab
 
-On **Fedora**:
+On Fedora:
+
 ```bash
 sudo dnf install gnome-shell-extensions gstreamer1-plugins-good gstreamer1-plugins-bad-free
 ```
 
-On **Ubuntu / Debian**:
+On Ubuntu or Debian:
+
 ```bash
 sudo apt install gnome-shell-extensions gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
 ```
 
-### Install from source
+Then install NotchNux:
+
 ```bash
 git clone https://github.com/Adityasah2004/NotchNux.git
 cd NotchNux
 ./install.sh
 ```
 
-Then **reload GNOME Shell** so it loads the extension:
-- **Wayland:** log out and log back in
-- **X11:** press `Alt`+`F2`, type `r`, press `Enter`
+Log out and log back in so GNOME Shell loads it. The installer turns the extension on. If the pill doesn't appear, run:
 
-The installer auto-enables the extension. If it couldn't, enable it manually:
 ```bash
 gnome-extensions enable notchnux@adityasah.programs
 ```
 
-### Try it without reloading your session
-Run it in a separate GNOME Shell window so nothing touches your real desktop:
+### Try it in a separate window
+
+This starts a second GNOME Shell in a window:
+
 ```bash
-# GNOME 49 and newer
 dbus-run-session -- gnome-shell --devkit --wayland
-# GNOME 48 and older
-dbus-run-session -- gnome-shell --nested --wayland
 ```
 
-## 🕹️ Usage
+## Usage
 
-- **Hover or click the pill** to open the dashboard; click outside to collapse it.
-- **Middle-click the pill** to play or pause. **Right-click an alert** to dismiss it.
-- **Switch tabs** with the icon rail at the top (or scroll over it). Each tab keeps its place, so switching back is instant.
-- **Type right in the notch** — the Tasks and Notes fields take the keyboard while focused; `Esc` hands it back.
-- **Open preferences** (⋯ → *NotchNux Settings…* in the dashboard, or `gnome-extensions prefs notchnux@adityasah.programs`) to change the accent color, reorder or hide tabs, and toggle features. Changes apply to the live notch instantly — no shell reload needed.
+- Point at the pill or click it to open the dashboard. Click outside to close it.
+- Middle-click the pill to play or pause.
+- Right-click the pill for a menu. Right-click an alert to dismiss it.
+- Click an icon in the header to change tabs, or scroll over the header.
+- Click a Tasks or Notes field to type in it. Press `Esc` to give the keyboard back to your window.
 
-Configuration is stored as plain JSON under `~/.config/notchnux/config.json` — no GSettings schema required. The preferences window and the running notch share this file, so edits made in either place take effect immediately.
+To open Preferences, click ⋯ in the dashboard and choose *NotchNux Settings…*, or run:
 
-## ⚙️ Configuration & data locations
+```bash
+gnome-extensions prefs notchnux@adityasah.programs
+```
+
+You can change the accent colour, glass, tab order, features, opening time and hover delay there. Changes apply at once.
+
+### Phone calls
+
+To answer and decline calls, pair your phone with the computer over Bluetooth. The call audio stays on the phone. The card then shows the call time and a Hang up button.
+
+With only [GSConnect](https://github.com/GSConnect/gnome-shell-extension-gsconnect), Decline silences the ringer and Answer is not available.
+
+### Sending files to your phone
+
+The Shelf sends files through [GSConnect](https://github.com/GSConnect/gnome-shell-extension-gsconnect). Install GSConnect and pair your phone first. Pasting a copied file into the Shelf needs `wl-clipboard`.
+
+## Your data
+
+NotchNux keeps its data in these files on your computer. Only your user account can read them.
 
 | Path | Contents |
 |---|---|
-| `~/.config/notchnux/config.json` | Accent color, tab order & visibility, feature toggles |
+| `~/.config/notchnux/config.json` | Accent colour, tabs and features |
 | `~/.config/notchnux/settings.json` | Weather location and the last forecast |
 | `~/.local/share/notchnux/tasks.json` | Your tasks |
 | `~/.local/share/notchnux/notes.md` | Your notes |
-| `~/.local/share/notchnux/focus.json` | Focus timer state and today's stats |
-| `~/.local/share/notchnux/app-usage.json` | Seconds per app per day for 30 days, only if App usage is on |
-| `~/.local/share/notchnux/shelf/` | Files added to the Shelf (cleared once per login) |
-| `~/.cache/notchnux/` | Album art, wallpaper thumbnails and processed wallpapers (pruned automatically) |
+| `~/.local/share/notchnux/focus.json` | Focus timer state and today's sessions |
+| `~/.local/share/notchnux/app-usage.json` | Seconds per app per day for 30 days, only while App usage is on |
+| `~/.local/share/notchnux/shelf/` | Files on the Shelf, cleared once per login |
+| `~/.cache/notchnux/` | Album art and wallpaper thumbnails |
 
-Everything is stored locally, readable only by you (`0600` files in `0700` folders). Nothing is uploaded; the only network requests are the weather forecast (Open-Meteo), place-name lookups (OpenStreetMap Nominatim), lyrics (LRCLIB), album art from your music player and, only if you turn on AI usage, your plan-usage numbers from Anthropic and OpenAI (using the sign-ins Claude Code and Codex already keep in `~/.claude/` and `~/.codex/`; the extension never stores or logs them).
+NotchNux connects to the internet only for these:
 
-> **Quick Share** sends files through the [GSConnect](https://github.com/GSConnect/gnome-shell-extension-gsconnect) extension. Install and pair a device in GSConnect to send files to your phone from the Shelf. Pasting a copied file into the Shelf uses `wl-clipboard` (`wl-paste`) on Wayland.
+- weather from Open-Meteo, and place names from OpenStreetMap Nominatim
+- lyrics from LRCLIB
+- album art from the address your music player gives
+- your plan limits from Anthropic and OpenAI, only while AI usage is on
 
-## 🐛 Troubleshooting
+AI usage reads the sign-ins that Claude Code and Codex keep in `~/.claude/` and `~/.codex/`. It sends each one only to its own service and never stores or logs it.
 
-- **Nothing appears after install** → you must reload the shell (log out/in on Wayland). Confirm it's enabled: `gnome-extensions info notchnux@adityasah.programs`.
-- **Studio tab is empty / no webcam** → install the GStreamer plugins listed above.
-- **Check logs** while it runs:
+## Troubleshooting
+
+- **The pill doesn't appear.** Log out and back in, then run `gnome-extensions info notchnux@adityasah.programs` to check that it is on.
+- **Studio shows no webcam.** Install the GStreamer plugins listed above.
+- **The Clipboard view is empty.** Press *Turn on* in the Shelf's Clipboard view. It skips passwords and saves only pinned texts to disk.
+- **Something else is wrong.** Read the log while you repeat the problem:
+
   ```bash
   journalctl -f -o cat /usr/bin/gnome-shell
   ```
-  NotchNux logs each distinct error once. For verbose diagnostics (WiFi,
-  Bluetooth, brightness, weather fallbacks), start GNOME Shell with
-  `NOTCHNUX_DEBUG=1` in its environment.
-- **Clipboard view is empty** → clipboard history is opt-in: press **Turn on** in Shelf → Clipboard, or enable *Clipboard history* in Preferences → Features. Passwords are skipped and only pinned clips are saved to disk.
 
-## 🤝 Contributing
+  NotchNux logs each error once. Start GNOME Shell with `NOTCHNUX_DEBUG=1` in its environment for more detail.
 
-This is a young project and **help is very welcome** — bug reports, feature ideas, theming tweaks, and PRs all make it better. If you're on Fedora (or any GNOME distro) and try it out, please open an issue with what worked and what didn't. 🙏
+## Contributing
 
-1. Fork the repo and create a branch.
-2. Make your change and test it in a nested session.
-3. Open a pull request describing what you changed and why.
+Report bugs and ideas in the [issues](https://github.com/Adityasah2004/NotchNux/issues). Include your distribution and GNOME version.
 
-To build the zip for [extensions.gnome.org](https://extensions.gnome.org/upload/), run `./pack.sh`; it writes `dist/notchnux@adityasah.programs.shell-extension.zip` with only the runtime files.
+To send a change:
 
-## 📄 License
+1. Fork the repository and create a branch.
+2. Test your change in a separate GNOME Shell window.
+3. Open a pull request that says what you changed and why.
 
-Released under the [MIT License](LICENSE). © 2026 Aditya Sah.
+Run `./pack.sh` to build the zip for [extensions.gnome.org](https://extensions.gnome.org/upload/). It writes the file to `dist/`.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
+## License
+
+[MIT](LICENSE). © 2026 Aditya Sah.
